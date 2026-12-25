@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Casamento
 
-## Getting Started
+App privado de planejamento do casamento. Substitui a planilha: convidados, orçamentos de fornecedores, músicas, diário de maquiagem e caixa dos padrinhos, cada um com a sua dinâmica.
 
-First, run the development server:
+- **Quem usa pede mudanças pelo Codex** — veja [docs/COMO-PEDIR-MUDANCAS.md](docs/COMO-PEDIR-MUDANCAS.md).
+- **Agentes (Codex, Claude)** — leiam [AGENTS.md](AGENTS.md) antes de mexer.
+
+## Rodando local
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+cp .env.example .env.local
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Sem `DATABASE_URL`, os dados ficam em `.data/db.json` e começam com exemplos fictícios. A senha de desenvolvimento está em `.env.local`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+pnpm check   # lint + tipos + testes
+pnpm build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Como funciona
 
-## Learn More
+- **Next.js (App Router) + Tailwind**, publicado na Vercel.
+- **Postgres** (Neon) com uma única tabela de documentos (`docs`). Cada aba grava numa "coleção" validada por um schema zod. Não há migrations: criar uma aba nova não mexe no banco.
+- **Acesso**: senha única do casal (`APP_PASSWORD`) → cookie assinado e `httpOnly` válido por 60 dias (`SESSION_SECRET`). Todas as rotas passam pelo `src/proxy.ts`; as server actions conferem a sessão de novo. O site pede para não ser indexado.
+- **Código no Git, dados no banco.** Nenhum dado real entra no repositório.
 
-To learn more about Next.js, take a look at the following resources:
+## Publicando (uma vez)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. **GitHub**: crie o repositório e suba este código.
+2. **Vercel**: importe o repositório (framework Next.js, sem configuração extra).
+3. **Banco**: em *Storage*, crie um Postgres (Neon) e conecte **só ao ambiente Production**.
+   Previews ficam sem banco de propósito: mostram dados de exemplo, então testar um PR nunca altera os dados reais.
+4. **Variáveis de ambiente** (Production e Preview):
+   - `APP_PASSWORD` — a senha do casal, com 10 caracteres ou mais.
+   - `SESSION_SECRET` — `openssl rand -base64 48`. Trocar esse valor desloga todo mundo.
+5. **Carga inicial** a partir da planilha (exportada como `.xlsx`), apontando para o banco de produção:
+   ```bash
+   vercel env pull .env.local --environment=production
+   pnpm importar-planilha ~/Downloads/Wedding.xlsx
+   ```
+   Depois da carga, apague o `DATABASE_URL` do `.env.local` para voltar a desenvolver com dados de exemplo.
+   Rodar de novo com `--substituir` **apaga** o que está no banco e reimporta.
+6. **Links de preview**: por padrão a Vercel exige login da Vercel para abrir previews. Para quem não tem conta na Vercel conseguir abrir, desligue *Vercel Authentication* em *Settings → Deployment Protection* — o app continua protegido pela própria senha.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Plano Hobby da Vercel e repositório privado
 
-## Deploy on Vercel
+No plano Hobby, a Vercel só publica commits de um repositório **privado** quando o autor do commit é o dono da conta Vercel. Com duas pessoas (ou o Codex em nome de outra pessoa) fazendo commits, os deploys dela são bloqueados. Saídas: plano Pro, repositório público (aqui não há dados nem segredos no código), ou a conta da Vercel e o Codex usarem a mesma conta do GitHub.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Dia a dia
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Pedido no Codex → PR → link de preview → Merge → produção. A Vercel só troca a versão no ar se o build passar, e qualquer versão anterior pode ser restaurada em *Deployments → Promote/Rollback*.
+
+Cópia de segurança dos dados: **Ajustes → Baixar cópia de segurança** (JSON com tudo).
