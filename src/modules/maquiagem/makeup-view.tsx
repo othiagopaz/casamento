@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronUp, Pencil, Plus, Star, X } from "lucide-react";
 import { useState } from "react";
 
-import { Button, Card, EmptyState, ErrorNote, IconButton, Input, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorNote, IconButton, Input, PageHeader, Select } from "@/components/ui";
 import type { Doc } from "@/lib/collections";
 import { cn, formatDate } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
@@ -91,6 +91,12 @@ function Diary({ steps, looks, onEdit }: { steps: StepDoc[]; looks: LookDoc[]; o
               <div className="min-w-0">
                 <h2 className="font-display text-xl first-letter:uppercase">{formatDate(look.date)}</h2>
                 {look.title ? <p className="text-[15px] text-muted">{look.title}</p> : null}
+                <Badge
+                  tone={look.result === "approved" ? "accent" : look.result === "rejected" ? "danger" : "neutral"}
+                  className="mt-2"
+                >
+                  {look.result === "approved" ? "Aprovado" : look.result === "rejected" ? "Reprovado" : "Não avaliado"}
+                </Badge>
               </div>
               <Button size="sm" onClick={() => onEdit(look)}>
                 <Pencil className="size-3.5" />
@@ -214,26 +220,41 @@ function StepCard({
         </div>
       </div>
 
-      <ul className="mt-2 flex flex-wrap gap-1.5">
+      <ul className="mt-3 flex flex-col gap-2">
         {step.products.map((product) => (
-          <li
-            key={product.id}
-            className="inline-flex items-center gap-0.5 rounded-full bg-accent-soft py-0.5 pr-1 pl-2.5 text-sm text-accent-strong"
-          >
-            {product.name}
-            <button
-              type="button"
-              aria-label={`Remover ${product.name}`}
+          <li key={product.id} className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate text-sm">{product.name}</span>
+            <Select
+              value={product.availability}
+              onChange={(event) =>
+                actions.update("makeupSteps", step.id, {
+                  products: step.products.map((other) =>
+                    other.id === product.id
+                      ? { ...other, availability: event.target.value as typeof product.availability }
+                      : other,
+                  ),
+                })
+              }
+              disabled={actions.pending}
+              aria-label={`Você tem ${product.name}?`}
+              className="h-9 w-32 shrink-0 px-2 text-xs"
+            >
+              <option value="unknown">Sem resposta</option>
+              <option value="have">Tenho</option>
+              <option value="not-have">Não tenho</option>
+            </Select>
+            <IconButton
+              label={`Remover ${product.name}`}
               disabled={actions.pending}
               onClick={() =>
                 actions.update("makeupSteps", step.id, {
                   products: step.products.filter((other) => other.id !== product.id),
                 })
               }
-              className="rounded-full p-1 hover:bg-accent/15"
+              className="size-9"
             >
-              <X className="size-3" />
-            </button>
+              <X className="size-3.5" />
+            </IconButton>
           </li>
         ))}
       </ul>

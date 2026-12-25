@@ -34,6 +34,7 @@ export function LookDialog({
   const [picks, setPicks] = useState<Record<string, string>>(startingPoint?.picks ?? {});
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [rating, setRating] = useState(existing?.rating ?? 0);
+  const [result, setResult] = useState(existing?.result ?? "unrated");
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -51,12 +52,12 @@ export function LookDialog({
         const known = step.products.some((product) => product.name.toLowerCase() === pick.toLowerCase());
         if (!known) {
           const added = await updateDoc("makeupSteps", step.id, {
-            products: [...step.products, { id: crypto.randomUUID(), name: pick }],
+            products: [...step.products, { id: crypto.randomUUID(), name: pick, availability: "unknown" }],
           });
           if (!added.ok) return setError(added.error);
         }
       }
-      const data = { date, title, picks: finalPicks, rating, notes };
+      const data = { date, title, picks: finalPicks, rating, result, notes };
       const saved = existing
         ? await updateDoc("makeupLooks", existing.id, data)
         : await createDoc("makeupLooks", data);
@@ -81,6 +82,14 @@ export function LookDialog({
             <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Teste 1, jantar…" />
           </Field>
         </div>
+
+        <Field label="Resultado do teste">
+          <Select value={result} onChange={(event) => setResult(event.target.value as typeof result)}>
+            <option value="unrated">Ainda não avaliado</option>
+            <option value="approved">Aprovado</option>
+            <option value="rejected">Reprovado</option>
+          </Select>
+        </Field>
 
         <fieldset>
           <legend className="text-[13px] font-medium text-muted">Produtos usados, na ordem</legend>
