@@ -13,7 +13,6 @@ export function SettingsForm({ settings }: { settings: Settings }) {
     partner1: settings.partner1,
     partner2: settings.partner2,
     weddingDate: settings.weddingDate,
-    guestEstimate: settings.guestEstimate === null ? "" : String(settings.guestEstimate),
   });
   const [saved, setSaved] = useState(false);
   const set = (key: keyof typeof form, value: string) => {
@@ -33,7 +32,6 @@ export function SettingsForm({ settings }: { settings: Settings }) {
             partner1: form.partner1,
             partner2: form.partner2,
             weddingDate: form.weddingDate,
-            guestEstimate: form.guestEstimate === "" ? null : Number(form.guestEstimate),
           },
           () => setSaved(true),
         );
@@ -49,17 +47,6 @@ export function SettingsForm({ settings }: { settings: Settings }) {
       </div>
       <Field label="Data do casamento">
         <Input type="date" value={form.weddingDate} onChange={(event) => set("weddingDate", event.target.value)} />
-      </Field>
-      <Field
-        label="Número de convidados para os cálculos"
-        hint="Usado nos orçamentos com preço por convidado. Deixe vazio para usar o tamanho da lista."
-      >
-        <Input
-          value={form.guestEstimate}
-          onChange={(event) => set("guestEstimate", event.target.value.replace(/\D/g, ""))}
-          inputMode="numeric"
-          className="w-28 tabular-nums"
-        />
       </Field>
       <ErrorNote error={actions.error} />
       <div className="flex items-center gap-3">

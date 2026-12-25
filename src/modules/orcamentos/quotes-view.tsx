@@ -8,9 +8,8 @@ import { useState } from "react";
 import { Dialog, DialogActions } from "@/components/dialog";
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Input, PageHeader, Select } from "@/components/ui";
 import type { Doc } from "@/lib/collections";
-import { cn, formatMoney } from "@/lib/format";
+import { cn, formatMoney, plural } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
-import { SETTINGS_ID } from "@/modules/ajustes/schema";
 
 import { QuoteDialog } from "./quote-dialog";
 import { type QuoteItem, type QuoteStatus, quoteStatusLabels, quoteStatuses } from "./schema";
@@ -40,31 +39,20 @@ export function QuotesView({
   selected,
   quotes,
   guestListSize,
-  guestEstimate,
 }: {
   categories: CategoryDoc[];
   selected: CategoryDoc | null;
   quotes: QuoteDoc[];
   guestListSize: number;
-  guestEstimate: number | null;
 }) {
   const router = useRouter();
-  const actions = useDocActions();
-  const [guestText, setGuestText] = useState(String(guestEstimate ?? guestListSize));
   const [editing, setEditing] = useState<QuoteDoc | "new" | null>(null);
   const [categoryDialog, setCategoryDialog] = useState<"new" | "edit" | null>(null);
 
-  const guestCount = Math.max(0, Math.round(Number(guestText)) || 0);
   const inCategory = quotes.filter((quote) => quote.categoryId === selected?.id);
   const ranked = [...inCategory].sort(
     (a, b) => statusRank[a.status] - statusRank[b.status] || a.createdAt.localeCompare(b.createdAt),
   );
-
-  const saveGuestCount = () => {
-    if (guestCount !== (guestEstimate ?? guestListSize)) {
-      actions.upsert("settings", SETTINGS_ID, { guestEstimate: guestCount });
-    }
-  };
 
   return (
     <>
@@ -113,25 +101,14 @@ export function QuotesView({
       {selected ? (
         <>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 text-sm text-muted">
-              Calcular para
-              <Input
-                value={guestText}
-                onChange={(event) => setGuestText(event.target.value.replace(/\D/g, ""))}
-                onBlur={saveGuestCount}
-                inputMode="numeric"
-                aria-label="Número de convidados"
-                className="h-9 w-20 text-center tabular-nums"
-              />
-              convidados
-              <span className="text-xs max-sm:hidden">(a lista tem {guestListSize})</span>
-            </label>
+            <p className="text-sm text-muted">
+              Preços por convidado calculados para os {plural(guestListSize, "convidado", "convidados")} da lista.
+            </p>
             <Button size="sm" variant="ghost" onClick={() => setCategoryDialog("edit")}>
               <Pencil className="size-3.5" />
               Editar categoria
             </Button>
           </div>
-          <ErrorNote error={actions.error} />
 
           {ranked.length === 0 ? (
             <div className="mt-5">
@@ -141,101 +118,14 @@ export function QuotesView({
             </div>
           ) : (
             <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {ranked.map((quote) => {
-                const total = quoteTotal(quote, guestCount);
-                const usesGuests = quote.items.some((item) => item.kind === "perGuest" && item.amount !== null);
-                const lines = quote.items.filter((item) => item.amount !== null || item.note);
-                return (
-                  <Card
-                    key={quote.id}
-                    className={cn(
-                      "flex flex-col p-5",
-                      quote.status === "fechado" && "border-accent ring-1 ring-accent",
-                      quote.status === "descartado" && "opacity-60",
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <h2 className="truncate font-display text-2xl">{quote.supplier}</h2>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          <Badge tone={statusTone[quote.status]}>{quoteStatusLabels[quote.status]}</Badge>
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        {hasPricedItems(quote) ? (
-                          <>
-                            <p className="font-display text-2xl tabular-nums">{formatMoney(total)}</p>
-                            {usesGuests ? (
-                              <p className="text-xs text-muted">para {guestCount} convidados</p>
-                            ) : null}
-                          </>
-                        ) : (
-                          <p className="text-sm text-muted">Sem valores</p>
-                        )}
-                      </div>
-                    </div>
-
-                    {lines.length > 0 ? (
-                      <dl className="mt-4 flex flex-col divide-y divide-line border-y border-line text-sm">
-                        {lines.map((item) => {
-                          const value = itemTotal(item, guestCount);
-                          const detail = describeItem(item, guestCount);
-                          return (
-                            <div key={item.id} className="flex items-baseline justify-between gap-4 py-2">
-                              <dt className="min-w-0">
-                                {item.label}
-                                {detail ? <span className="block text-xs text-muted">{detail}</span> : null}
-                              </dt>
-                              <dd className="shrink-0 tabular-nums">{value === null ? "" : formatMoney(value)}</dd>
-                            </div>
-                          );
-                        })}
-                      </dl>
-                    ) : null}
-
-                    {quote.quotedTotal !== null && quote.quotedTotal !== total ? (
-                      <p className="mt-3 text-xs text-muted">
-                        Total anotado: {formatMoney(quote.quotedTotal)}
-                      </p>
-                    ) : null}
-                    {quote.notes ? <p className="mt-3 text-sm whitespace-pre-line text-muted">{quote.notes}</p> : null}
-                    {quote.contact ? <p className="mt-2 text-sm text-muted">Contato: {quote.contact}</p> : null}
-
-                    <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
-                      <Select
-                        value={quote.status}
-                        onChange={(event) =>
-                          actions.update("quotes", quote.id, { status: event.target.value as QuoteStatus })
-                        }
-                        disabled={actions.pending}
-                        aria-label="Situação"
-                        className="h-9 w-auto text-sm"
-                      >
-                        {quoteStatuses.map((status) => (
-                          <option key={status} value={status}>
-                            {quoteStatusLabels[status]}
-                          </option>
-                        ))}
-                      </Select>
-                      {quote.link ? (
-                        <a
-                          href={quote.link}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-9 items-center gap-1 px-2 text-sm text-accent-strong underline-offset-4 hover:underline"
-                        >
-                          <ExternalLink className="size-3.5" />
-                          Abrir link
-                        </a>
-                      ) : null}
-                      <Button size="sm" className="ml-auto h-9" onClick={() => setEditing(quote)}>
-                        <Pencil className="size-3.5" />
-                        Editar
-                      </Button>
-                    </div>
-                  </Card>
-                );
-              })}
+              {ranked.map((quote) => (
+                <QuoteCard
+                  key={quote.id}
+                  quote={quote}
+                  guestListSize={guestListSize}
+                  onEdit={() => setEditing(quote)}
+                />
+              ))}
             </div>
           )}
 
@@ -264,6 +154,143 @@ export function QuotesView({
         onDeleted={() => router.push("/orcamentos")}
       />
     </>
+  );
+}
+
+function QuoteCard({
+  quote,
+  guestListSize,
+  onEdit,
+}: {
+  quote: QuoteDoc;
+  guestListSize: number;
+  onEdit: () => void;
+}) {
+  const actions = useDocActions();
+  const [simulatedText, setSimulatedText] = useState("");
+  const simulating = simulatedText !== "";
+  const guestCount = simulating ? Number(simulatedText) : guestListSize;
+
+  const total = quoteTotal(quote, guestCount);
+  const usesGuests = quote.items.some((item) => item.kind === "perGuest" && item.amount !== null);
+  const lines = quote.items.filter((item) => item.amount !== null || item.note);
+  return (
+    <Card
+      className={cn(
+        "flex flex-col p-5",
+        quote.status === "fechado" && "border-accent ring-1 ring-accent",
+        quote.status === "descartado" && "opacity-60",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate font-display text-2xl">{quote.supplier}</h2>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <Badge tone={statusTone[quote.status]}>{quoteStatusLabels[quote.status]}</Badge>
+          </div>
+        </div>
+        <div className="shrink-0 text-right">
+          {hasPricedItems(quote) ? (
+            <>
+              <p className="font-display text-2xl tabular-nums">{formatMoney(total)}</p>
+              {usesGuests ? (
+                <p className={cn("text-xs", simulating ? "font-medium text-gold" : "text-muted")}>
+                  {simulating ? "simulando " : "para "}
+                  {plural(guestCount, "convidado", "convidados")}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-sm text-muted">Sem valores</p>
+          )}
+        </div>
+      </div>
+
+      {lines.length > 0 ? (
+        <dl className="mt-4 flex flex-col divide-y divide-line border-y border-line text-sm">
+          {lines.map((item) => {
+            const value = itemTotal(item, guestCount);
+            const detail = describeItem(item, guestCount);
+            return (
+              <div key={item.id} className="flex items-baseline justify-between gap-4 py-2">
+                <dt className="min-w-0">
+                  {item.label}
+                  {detail ? <span className="block text-xs text-muted">{detail}</span> : null}
+                </dt>
+                <dd className="shrink-0 tabular-nums">{value === null ? "" : formatMoney(value)}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : null}
+
+      {usesGuests ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+          <label className="flex items-center gap-2">
+            Simular com
+            <Input
+              value={simulatedText}
+              onChange={(event) => setSimulatedText(event.target.value.replace(/\D/g, "").slice(0, 4))}
+              inputMode="numeric"
+              placeholder={String(guestListSize)}
+              aria-label={`Simular número de convidados para ${quote.supplier}`}
+              className="h-9 w-20 text-center tabular-nums"
+            />
+            convidados
+          </label>
+          {simulating ? (
+            <button
+              type="button"
+              onClick={() => setSimulatedText("")}
+              className="h-9 text-accent-strong underline-offset-4 hover:underline"
+            >
+              Voltar para a lista
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {quote.quotedTotal !== null && quote.quotedTotal !== total ? (
+        <p className="mt-3 text-xs text-muted">
+          Total anotado: {formatMoney(quote.quotedTotal)}
+        </p>
+      ) : null}
+      {quote.notes ? <p className="mt-3 text-sm whitespace-pre-line text-muted">{quote.notes}</p> : null}
+      {quote.contact ? <p className="mt-2 text-sm text-muted">Contato: {quote.contact}</p> : null}
+
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
+        <Select
+          value={quote.status}
+          onChange={(event) =>
+            actions.update("quotes", quote.id, { status: event.target.value as QuoteStatus })
+          }
+          disabled={actions.pending}
+          aria-label="Situação"
+          className="h-9 w-auto text-sm"
+        >
+          {quoteStatuses.map((status) => (
+            <option key={status} value={status}>
+              {quoteStatusLabels[status]}
+            </option>
+          ))}
+        </Select>
+        {quote.link ? (
+          <a
+            href={quote.link}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-9 items-center gap-1 px-2 text-sm text-accent-strong underline-offset-4 hover:underline"
+          >
+            <ExternalLink className="size-3.5" />
+            Abrir link
+          </a>
+        ) : null}
+        <Button size="sm" className="ml-auto h-9" onClick={onEdit}>
+          <Pencil className="size-3.5" />
+          Editar
+        </Button>
+      </div>
+    </Card>
   );
 }
 

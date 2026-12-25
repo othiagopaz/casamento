@@ -4,7 +4,7 @@ type DemoData = { [C in CollectionName]: (DocInput<C> & { id?: string })[] };
 
 // Fictional data for local development and automated agents. Real data lives only in the database.
 export const demoData: DemoData = {
-  settings: [{ id: "geral", partner1: "Ana", partner2: "Beto", weddingDate: "2027-09-18", guestEstimate: 80 }],
+  settings: [{ id: "geral", partner1: "Ana", partner2: "Beto", weddingDate: "2027-09-18" }],
   guests: [
     { name: "Carla Exemplo", category: "Família", side: "Ana", sex: "M", isAttendant: true, sandalSize: "37/38" },
     { name: "Diego Exemplo", category: "Família", side: "Ana", sex: "H" },

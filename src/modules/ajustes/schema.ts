@@ -8,7 +8,6 @@ export const settingsSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .or(z.literal(""))
     .default(""),
-  guestEstimate: z.number().int().min(0).max(5000).nullable().default(null),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
