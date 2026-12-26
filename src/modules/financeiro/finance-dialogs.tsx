@@ -8,7 +8,7 @@ import type { Doc } from "@/lib/collections";
 import { formatDecimalInput, parseDecimal } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
-import { payingFunds, shiftDateByMonths } from "./cashflow";
+import { contributionDone, payingFunds, shiftDateByMonths } from "./cashflow";
 import { SPLIT_BETWEEN_FUNDS } from "./schema";
 import { Segmented } from "./segmented";
 
@@ -16,18 +16,25 @@ export type FundDoc = Doc<"funds">;
 export type EntryDoc = Doc<"fundEntries">;
 export type PaymentDoc = Doc<"payments">;
 
-export type RecordKind = "contribution" | "interest" | "payment";
+export type TransferDoc = Doc<"transfers">;
+
+export type RecordKind = "contribution" | "interest" | "payment" | "transfer";
+
+/** Values a new record starts with, when it is opened from a suggestion on the screen. */
+export type RecordPreset = { amount: number; fromFundId: string; toFundId: string; note: string };
 
 export type RecordEditing =
-  | { mode: "new"; kind: RecordKind }
+  | { mode: "new"; kind: RecordKind; preset?: RecordPreset }
   | { mode: "entry"; doc: EntryDoc }
   | { mode: "payment"; doc: PaymentDoc }
+  | { mode: "transfer"; doc: TransferDoc }
   | null;
 
 export const kindLabels: Record<RecordKind, string> = {
   contribution: "Aporte",
   interest: "Juros",
   payment: "Saída",
+  transfer: "Transferência",
 };
 
 const MAX_REPEAT = 36;
@@ -48,16 +55,25 @@ export function RecordDialog({
   const actions = useDocActions();
   const entry = editing?.mode === "entry" ? editing.doc : null;
   const payment = editing?.mode === "payment" ? editing.doc : null;
+  const transfer = editing?.mode === "transfer" ? editing.doc : null;
+  const preset = editing?.mode === "new" ? editing.preset : undefined;
   const isNew = editing?.mode === "new";
 
   const [kind, setKind] = useState<RecordKind>(
-    entry?.kind ?? (payment ? "payment" : editing?.mode === "new" ? editing.kind : "contribution"),
+    entry?.kind ??
+      (payment ? "payment" : transfer ? "transfer" : editing?.mode === "new" ? editing.kind : "contribution"),
   );
-  const [amount, setAmount] = useState(formatDecimalInput(entry?.amount ?? payment?.amount ?? null));
-  const [date, setDate] = useState(entry?.date ?? payment?.dueDate ?? today);
-  const [fundId, setFundId] = useState(entry?.fundId ?? payment?.fundId ?? "");
-  const [text, setText] = useState(entry?.note ?? payment?.description ?? "");
+  const [amount, setAmount] = useState(
+    formatDecimalInput(entry?.amount ?? payment?.amount ?? transfer?.amount ?? preset?.amount ?? null),
+  );
+  const [date, setDate] = useState(entry?.date ?? payment?.dueDate ?? transfer?.date ?? today);
+  const [fundId, setFundId] = useState(
+    entry?.fundId ?? payment?.fundId ?? transfer?.fromFundId ?? preset?.fromFundId ?? "",
+  );
+  const [toFundId, setToFundId] = useState(transfer?.toFundId ?? preset?.toFundId ?? "");
+  const [text, setText] = useState(entry?.note ?? payment?.description ?? transfer?.note ?? preset?.note ?? "");
   const [paid, setPaid] = useState(payment?.paid ?? false);
+  const [done, setDone] = useState(entry ? contributionDone(entry) : true);
   const [payFrom, setPayFrom] = useState<string[]>(() => {
     const fundIds = funds.map((fund) => fund.id);
     if (payment) return payingFunds(payment, fundIds);
@@ -72,15 +88,20 @@ export function RecordDialog({
     fundIds: funds.map((fund) => fund.id).filter((id) => payFrom.includes(id)),
     fundId: payFrom.length === 1 ? payFrom[0] : SPLIT_BETWEEN_FUNDS,
   };
+  const receivingFundId =
+    toFundId !== entryFundId && funds.some((fund) => fund.id === toFundId) ? toFundId : "";
+  const isFuture = date > today;
   const canRepeat = isNew && (kind === "contribution" || (kind === "payment" && !paid));
   const dateLabel =
     kind === "contribution"
       ? "Data do aporte"
       : kind === "interest"
         ? "Data em que os juros entraram"
-        : paid
-          ? "Quando foi paga"
-          : "Quando sai do caixa";
+        : kind === "transfer"
+          ? "Data da transferência"
+          : paid
+            ? "Quando foi paga"
+            : "Quando sai do caixa";
 
   const save = () => {
     const value = parseDecimal(amount);
@@ -92,10 +113,38 @@ export function RecordDialog({
       setFormError("Marque de qual caixinha a saída sai.");
       return;
     }
+    if (kind === "transfer" && (!entryFundId || !receivingFundId)) {
+      setFormError(
+        funds.length < 2
+          ? "Crie outra caixinha para poder transferir."
+          : "Escolha de qual caixinha o dinheiro sai e para qual vai.",
+      );
+      return;
+    }
     setFormError(null);
 
     if (entry) {
-      actions.update("fundEntries", entry.id, { fundId: entryFundId, date, amount: value, note: text }, onClose);
+      actions.update(
+        "fundEntries",
+        entry.id,
+        {
+          fundId: entryFundId,
+          date,
+          amount: value,
+          note: text,
+          ...(entry.kind === "contribution" ? { done: done && !isFuture } : {}),
+        },
+        onClose,
+      );
+      return;
+    }
+    if (transfer) {
+      actions.update(
+        "transfers",
+        transfer.id,
+        { fromFundId: entryFundId, toFundId: receivingFundId, date, amount: value, note: text },
+        onClose,
+      );
       return;
     }
     if (payment) {
@@ -123,8 +172,25 @@ export function RecordDialog({
           { description, amount: value, dueDate: when, ...paymentFunds, paid },
           next,
         );
+      } else if (kind === "transfer") {
+        actions.create(
+          "transfers",
+          { fromFundId: entryFundId, toFundId: receivingFundId, date: when, amount: value, note: text },
+          next,
+        );
       } else {
-        actions.create("fundEntries", { fundId: entryFundId, kind, date: when, amount: value, note: text }, next);
+        actions.create(
+          "fundEntries",
+          {
+            fundId: entryFundId,
+            kind,
+            date: when,
+            amount: value,
+            note: text,
+            ...(kind === "contribution" ? { done: done && when <= today } : {}),
+          },
+          next,
+        );
       }
     };
     createFrom(0);
@@ -136,6 +202,9 @@ export function RecordDialog({
     }
     if (payment && window.confirm(`Excluir a saída ${payment.description}?`)) {
       actions.remove("payments", payment.id, onClose);
+    }
+    if (transfer && window.confirm("Excluir esta transferência?")) {
+      actions.remove("transfers", transfer.id, onClose);
     }
   };
 
@@ -161,6 +230,7 @@ export function RecordDialog({
               ["contribution", "Aporte"],
               ["interest", "Juros"],
               ["payment", "Saída"],
+              ["transfer", "Transferência"],
             ]}
             className="flex"
           />
@@ -213,6 +283,28 @@ export function RecordDialog({
           </label>
         ) : null}
 
+        {kind !== "contribution" ? null : isFuture ? (
+          <p className="rounded-lg border border-line px-3 py-2.5 text-xs text-muted">
+            Com data futura, o aporte fica como previsto. Quando o dinheiro entrar, marque como feito.
+          </p>
+        ) : (
+          <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+            <input
+              type="checkbox"
+              checked={done}
+              onChange={(event) => setDone(event.target.checked)}
+              className="mt-0.5 size-5 shrink-0 accent-accent"
+            />
+            <span>
+              <span className="block text-[15px] font-medium">Já foi feito</span>
+              <span className="block text-xs text-muted">
+                Desmarque para um aporte que ainda não entrou: ele fica como previsto e não conta no que há em
+                caixa hoje.
+              </span>
+            </span>
+          </label>
+        )}
+
         {kind === "payment" ? (
           <div role="group" aria-labelledby="pay-from-label" className="flex flex-col gap-1.5">
             <span id="pay-from-label" className="text-[13px] font-medium text-muted">
@@ -243,6 +335,57 @@ export function RecordDialog({
               Marque mais de uma para dividir o valor igualmente entre elas.
             </span>
           </div>
+        ) : kind === "transfer" ? (
+          <>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Sai de">
+                <Select
+                  value={entryFundId}
+                  onChange={(event) => {
+                    setFormError(null);
+                    setFundId(event.target.value);
+                  }}
+                  required
+                >
+                  <option value="" disabled>
+                    Escolha a caixinha
+                  </option>
+                  {funds.map((fund) => (
+                    <option key={fund.id} value={fund.id}>
+                      {fund.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Vai para">
+                <Select
+                  value={receivingFundId}
+                  onChange={(event) => {
+                    setFormError(null);
+                    setToFundId(event.target.value);
+                  }}
+                  required
+                >
+                  <option value="" disabled>
+                    Escolha a caixinha
+                  </option>
+                  {funds
+                    .filter((fund) => fund.id !== entryFundId)
+                    .map((fund) => (
+                      <option key={fund.id} value={fund.id}>
+                        {fund.name}
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+            </div>
+            {isFuture ? (
+              <p className="text-xs text-muted">
+                Com data futura, a transferência é uma previsão: aparece no mês a mês e só mexe no saldo de hoje
+                quando a data chegar.
+              </p>
+            ) : null}
+          </>
         ) : (
           <Field
             label="Caixinha"
@@ -277,7 +420,7 @@ export function RecordDialog({
             hint={
               kind === "payment"
                 ? "1 lança só esta saída. Use mais para parcelas: o mesmo valor em cada mês seguinte."
-                : "1 lança só este aporte. Use mais para um aporte que se repete todo mês."
+                : "1 lança só este aporte. Use mais para um aporte que se repete todo mês: os meses que ainda não chegaram ficam como previstos."
             }
           >
             <Input

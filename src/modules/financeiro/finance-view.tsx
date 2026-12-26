@@ -1,24 +1,36 @@
 "use client";
 
-import { ChevronDown, CircleAlert, Pencil, Plus } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronDown, CircleAlert, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 
 import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader, Stat } from "@/components/ui";
 import { cn, formatDate, formatDecimalInput, formatMoney, formatMonth, plural } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
-import { type Flow, balancesOn, buildCashflow, monthOf, payingFunds, paymentMonth } from "./cashflow";
+import {
+  type Flow,
+  balancesOn,
+  buildCashflow,
+  contributionDone,
+  entryMonth,
+  monthOf,
+  payingFunds,
+  paymentMonth,
+} from "./cashflow";
 import {
   type EntryDoc,
   type FundDoc,
   FundDialog,
+  JOINT_OWNER,
   type PaymentDoc,
   RecordDialog,
   type RecordEditing,
   type RecordKind,
+  type TransferDoc,
   kindLabels,
 } from "./finance-dialogs";
 import { Segmented } from "./segmented";
+import { buildSettlement } from "./settlement";
 
 type Tab = "meses" | "lancamentos";
 
@@ -30,6 +42,10 @@ type LedgerRecord = {
   kind: RecordKind;
   label: string;
   overdue: boolean;
+  /** Still a plan: it has not moved the cash yet. */
+  pending: boolean;
+  /** Set on a planned contribution whose day has come: marks it as made. */
+  settle: (() => void) | null;
   title: string;
   fund: string;
   amount: number;
@@ -43,6 +59,7 @@ export function FinanceView({
   funds,
   entries,
   payments,
+  transfers,
   today,
   untilMonth,
   partners,
@@ -50,6 +67,7 @@ export function FinanceView({
   funds: FundDoc[];
   entries: EntryDoc[];
   payments: PaymentDoc[];
+  transfers: TransferDoc[];
   today: string;
   untilMonth: string;
   partners: [string, string];
@@ -95,7 +113,14 @@ export function FinanceView({
     );
   }
 
-  const ledger = { funds, entries, payments };
+  const datedEntries = entries.map((entry) => ({ ...entry, done: contributionDone(entry) }));
+  const ledger = { funds, entries: datedEntries, payments, transfers };
+  const planned = datedEntries.filter((entry) => entry.kind === "contribution" && !entry.done);
+  const plannedLate = planned.filter((entry) => entry.date < today);
+  const settlement = buildSettlement({ funds, payments, transfers, date: today, sharedOwner: JOINT_OWNER });
+  const settlementMoved = settlement?.people.some((person) => person.paid || person.sent || person.received);
+  const stillOwed = settlement?.owes ? Math.max(0, settlement.owes.amount - settlement.owes.planned) : 0;
+  const fundOf = (owner: string) => funds.find((fund) => fund.owner.trim() === owner)?.id ?? "";
   const months = buildCashflow({ ...ledger, currentMonth, untilMonth });
   const balances = balancesOn(ledger, today);
   const inHand = [...balances.values()].reduce((sum, fund) => sum + fund.balance, 0);
@@ -114,19 +139,52 @@ export function FinanceView({
   };
 
   const records: LedgerRecord[] = [
-    ...entries.map((entry) => ({
-      id: entry.id,
-      date: entry.date,
-      month: monthOf(entry.date),
-      createdAt: entry.createdAt,
-      kind: entry.kind,
-      label: kindLabels[entry.kind],
-      overdue: false,
-      title: entry.note || kindLabels[entry.kind],
-      fund: fundNames.get(entry.fundId) ?? "Caixinha excluída",
-      amount: entry.amount,
-      edit: { mode: "entry", doc: entry } as const,
-    })),
+    ...datedEntries.map((entry) => {
+      const waiting = entry.kind === "contribution" && !entry.done;
+      const late = waiting && entry.date < today;
+      const label =
+        entry.kind === "interest"
+          ? kindLabels.interest
+          : entry.done
+            ? "Aporte feito"
+            : late
+              ? "Aporte em atraso"
+              : "Aporte previsto";
+      return {
+        id: entry.id,
+        date: entry.date,
+        month: entryMonth(entry, currentMonth),
+        createdAt: entry.createdAt,
+        kind: entry.kind,
+        label,
+        overdue: late,
+        pending: waiting,
+        settle:
+          waiting && entry.date <= today ? () => actions.update("fundEntries", entry.id, { done: true }) : null,
+        title: entry.note || label,
+        fund: fundNames.get(entry.fundId) ?? "Caixinha excluída",
+        amount: entry.amount,
+        edit: { mode: "entry", doc: entry } as const,
+      };
+    }),
+    ...transfers.map((transfer) => {
+      const label = transfer.date > today ? "Transferência prevista" : kindLabels.transfer;
+      return {
+        id: transfer.id,
+        date: transfer.date,
+        month: monthOf(transfer.date),
+        createdAt: transfer.createdAt,
+        kind: "transfer" as const,
+        label,
+        overdue: false,
+        pending: transfer.date > today,
+        settle: null,
+        title: transfer.note || label,
+        fund: `${fundNames.get(transfer.fromFundId) ?? "Caixinha excluída"} → ${fundNames.get(transfer.toFundId) ?? "Caixinha excluída"}`,
+        amount: transfer.amount,
+        edit: { mode: "transfer", doc: transfer } as const,
+      };
+    }),
     ...payments.map((payment) => ({
       id: payment.id,
       date: payment.dueDate,
@@ -135,6 +193,8 @@ export function FinanceView({
       kind: "payment" as const,
       label: payment.paid ? "Saída paga" : payment.dueDate < today ? "Saída em atraso" : "Saída prevista",
       overdue: !payment.paid && payment.dueDate < today,
+      pending: !payment.paid,
+      settle: null,
       title: payment.description,
       fund: paidFromLabel(payment),
       amount: payment.amount,
@@ -163,6 +223,15 @@ export function FinanceView({
             <p className={cn("mt-1 font-display text-3xl tabular-nums", inHand < 0 && "text-danger")}>
               {formatMoney(inHand)}
             </p>
+            {planned.length > 0 ? (
+              <p className="mt-1 text-xs text-muted">
+                Mais {formatMoney(planned.reduce((sum, entry) => sum + entry.amount, 0))} em{" "}
+                {plural(planned.length, "aporte previsto", "aportes previstos")}
+                {plannedLate.length > 0 ? (
+                  <span className="font-medium text-danger">, {plannedLate.length} em atraso</span>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           {funds.map((fund) => {
             const balance = balances.get(fund.id);
@@ -243,6 +312,67 @@ export function FinanceView({
         </p>
       ) : null}
 
+      {settlement && settlementMoved ? (
+        <Card className="mt-3 px-4 py-3">
+          <p className="text-xs font-medium tracking-wide text-muted uppercase">O que cada um já pagou</p>
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            {settlement.people.map((person) => (
+              <div key={person.owner} className="min-w-0">
+                <p className="truncate text-sm text-muted">{person.owner}</p>
+                <p className="font-display text-xl tabular-nums sm:text-2xl">{formatMoney(person.total)}</p>
+                {person.sent || person.received ? (
+                  <p className="text-xs text-muted">
+                    {formatMoney(person.paid)} em saídas
+                    {person.sent ? ` + ${formatMoney(person.sent)} que repassou` : ""}
+                    {person.received ? ` − ${formatMoney(person.received)} que recebeu` : ""}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 border-t border-line pt-3 text-sm">
+            {settlement.owes ? (
+              <>
+                Para ficar meio a meio, <strong className="font-medium">{settlement.owes.from}</strong> passa{" "}
+                <strong className="font-medium">{formatMoney(settlement.owes.amount)}</strong> para{" "}
+                <strong className="font-medium">{settlement.owes.to}</strong>.
+                {settlement.owes.planned > 0
+                  ? ` ${formatMoney(settlement.owes.planned)} já estão em transferências previstas.`
+                  : ""}
+              </>
+            ) : (
+              "Vocês estão quites: cada um pagou a mesma parte."
+            )}
+          </p>
+          {settlement.owes && stillOwed > 0 ? (
+            <Button
+              className="mt-3"
+              onClick={() =>
+                settlement.owes &&
+                setRecord({
+                  mode: "new",
+                  kind: "transfer",
+                  preset: {
+                    amount: stillOwed,
+                    fromFundId: fundOf(settlement.owes.from),
+                    toFundId: fundOf(settlement.owes.to),
+                    note: "Acerto do que já foi pago",
+                  },
+                })
+              }
+            >
+              <ArrowLeftRight className="size-4" />
+              Lançar transferência
+            </Button>
+          ) : null}
+          <p className="mt-2 text-xs text-muted">
+            Conta as saídas já pagas pelas caixinhas de cada um e as transferências entre vocês até hoje.
+          </p>
+        </Card>
+      ) : null}
+
+      <ErrorNote error={actions.error} />
+
       <Segmented
         label="Visão"
         value={tab}
@@ -302,7 +432,12 @@ export function FinanceView({
                       {monthRecords.length > 0 ? (
                         <Card className="mt-2 divide-y divide-line overflow-hidden">
                           {monthRecords.map((item) => (
-                            <RecordRow key={item.id} record={item} onOpen={() => setRecord(item.edit)} />
+                            <RecordRow
+                              key={item.id}
+                              record={item}
+                              busy={actions.pending}
+                              onOpen={() => setRecord(item.edit)}
+                            />
                           ))}
                         </Card>
                       ) : (
@@ -316,18 +451,19 @@ export function FinanceView({
           </Card>
           <p className="mt-2 text-xs text-muted">
             Toque num mês para ver cada caixinha e os lançamentos. Juros marcados como previstos são calculados
-            pela taxa da caixinha sobre o saldo do começo do mês. Saída em atraso e ainda não paga conta no mês
-            atual.
+            pela taxa da caixinha sobre o saldo do começo do mês. Aporte ou saída em atraso, ainda sem marcar
+            como feito ou pago, conta no mês atual.
           </p>
         </>
       ) : records.length === 0 ? (
         <EmptyState title="Nenhum lançamento ainda">
-          Toque em “Lançar” para registrar um aporte, os juros do mês ou uma saída, paga ou prevista.
+          Toque em “Lançar” para registrar um aporte, os juros do mês, uma saída ou uma transferência entre
+          caixinhas.
         </EmptyState>
       ) : (
         <Card className="divide-y divide-line overflow-hidden">
           {records.map((item) => (
-            <RecordRow key={item.id} record={item} onOpen={() => setRecord(item.edit)} />
+            <RecordRow key={item.id} record={item} busy={actions.pending} onOpen={() => setRecord(item.edit)} />
           ))}
         </Card>
       )}
@@ -349,6 +485,9 @@ export function FinanceView({
           (entries.some((entry) => entry.fundId === editingFund.id) ||
             payments.some(
               (payment) => payment.fundId === editingFund.id || payment.fundIds.includes(editingFund.id),
+            ) ||
+            transfers.some(
+              (transfer) => transfer.fromFundId === editingFund.id || transfer.toFundId === editingFund.id,
             ))
         }
         onClose={() => setFundEditing(null)}
@@ -359,12 +498,22 @@ export function FinanceView({
 
 function flowSummary(flow: Flow): string {
   const parts: string[] = [];
-  if (flow.contributions) parts.push(`+${formatMoney(flow.contributions)} em aportes`);
+  if (flow.contributions) parts.push(`+${formatMoney(flow.contributions)} em aportes${plannedNote(flow)}`);
   if (flow.interest) {
     parts.push(`+${formatMoney(flow.interest)} de juros${flow.projectedInterest ? " (previstos)" : ""}`);
   }
+  if (flow.transfers) parts.push(`${signed(flow.transfers)} de transferência`);
   if (flow.outflows) parts.push(`−${formatMoney(flow.outflows)} em saídas`);
   return parts.join(" · ") || "Sem movimento";
+}
+
+const signed = (value: number) => `${value < 0 ? "−" : "+"}${formatMoney(Math.abs(value))}`;
+
+function plannedNote(flow: Flow): string {
+  if (!flow.plannedContributions) return "";
+  return flow.plannedContributions === flow.contributions
+    ? " (previstos)"
+    : ` (${formatMoney(flow.plannedContributions)} previstos)`;
 }
 
 function FlowCells({ flow, strong = false }: { flow: Flow; strong?: boolean }) {
@@ -372,6 +521,9 @@ function FlowCells({ flow, strong = false }: { flow: Flow; strong?: boolean }) {
     <>
       <span className="hidden text-right tabular-nums lg:block">
         {flow.contributions ? formatMoney(flow.contributions) : "—"}
+        {flow.plannedContributions ? (
+          <span className="block text-xs text-muted">{plannedNote(flow).trim().replace(/[()]/g, "")}</span>
+        ) : null}
       </span>
       <span className="hidden text-right tabular-nums lg:block">
         {flow.interest ? formatMoney(flow.interest) : "—"}
@@ -382,33 +534,56 @@ function FlowCells({ flow, strong = false }: { flow: Flow; strong?: boolean }) {
       </span>
       <span className={cn("text-right tabular-nums", strong && "font-medium", flow.closing < 0 && "text-danger")}>
         {formatMoney(flow.closing)}
+        {flow.transfers ? (
+          <span className="hidden text-xs font-normal text-muted lg:block">
+            {signed(flow.transfers)} de transferência
+          </span>
+        ) : null}
       </span>
       <span className="col-span-2 pl-6 text-xs text-muted lg:hidden">{flowSummary(flow)}</span>
     </>
   );
 }
 
-function RecordRow({ record, onOpen }: { record: LedgerRecord; onOpen: () => void }) {
+function RecordRow({ record, busy, onOpen }: { record: LedgerRecord; busy: boolean; onOpen: () => void }) {
   const details = [formatDate(record.date, "short"), record.fund];
+  const plain = record.title === record.label;
+  const sign = record.kind === "payment" ? "−" : record.kind === "transfer" ? "" : "+";
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex w-full items-center gap-3 bg-surface px-4 py-3 text-left hover:bg-paper"
-    >
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{record.title}</span>
-        <span className="block text-xs text-muted">
-          {record.title === record.label ? null : (
-            <span className={cn(record.overdue && "font-medium text-danger")}>{record.label} · </span>
-          )}
-          {details.join(" · ")}
+    <div className="flex items-center bg-surface">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-paper"
+      >
+        <span className="min-w-0 flex-1">
+          <span className={cn("block truncate font-medium", plain && record.overdue && "text-danger")}>
+            {record.title}
+          </span>
+          <span className="block text-xs text-muted">
+            {plain ? null : (
+              <span className={cn(record.overdue && "font-medium text-danger")}>{record.label} · </span>
+            )}
+            {details.join(" · ")}
+          </span>
         </span>
-      </span>
-      <span className="shrink-0 tabular-nums">
-        {record.kind === "payment" ? "−" : "+"}
-        {formatMoney(record.amount)}
-      </span>
-    </button>
+        <span className={cn("shrink-0 tabular-nums", record.pending && "text-muted")}>
+          {sign}
+          {formatMoney(record.amount)}
+        </span>
+      </button>
+      {record.settle ? (
+        <button
+          type="button"
+          onClick={record.settle}
+          disabled={busy}
+          aria-label={`Marcar como feito: ${record.title}`}
+          className="mr-3 flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-line px-2 text-xs font-medium text-accent-strong hover:bg-accent-soft disabled:opacity-50"
+        >
+          <Check className="size-4" />
+          <span className="hidden sm:inline">Feito</span>
+        </button>
+      ) : null}
+    </div>
   );
 }

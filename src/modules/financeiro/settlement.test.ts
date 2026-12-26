@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+
+import { buildSettlement } from "./settlement";
+
+const funds = [
+  { id: "reserva-ana", owner: "Ana" },
+  { id: "conta-ana", owner: "Ana" },
+  { id: "conta-beto", owner: "Beto" },
+  { id: "conjunta", owner: "Os dois" },
+];
+
+const payment = (fundIds: string[], dueDate: string, amount: number, paid = true) => ({
+  fundId: "",
+  fundIds,
+  dueDate,
+  amount,
+  paid,
+});
+const transfer = (fromFundId: string, toFundId: string, date: string, amount: number) => ({
+  fromFundId,
+  toFundId,
+  date,
+  amount,
+});
+
+const settle = (payments: ReturnType<typeof payment>[], transfers: ReturnType<typeof transfer>[] = []) =>
+  buildSettlement({ funds, payments, transfers, date: "2026-12-25", sharedOwner: "Os dois" });
+
+describe("buildSettlement", () => {
+  it("asks the one who paid less for half the difference", () => {
+    const result = settle([payment(["conta-ana"], "2026-12-10", 4800)]);
+
+    expect(result?.people.map((person) => [person.owner, person.total])).toEqual([
+      ["Ana", 4800],
+      ["Beto", 0],
+    ]);
+    expect(result?.owes).toEqual({ from: "Beto", to: "Ana", amount: 2400, planned: 0 });
+  });
+
+  it("counts only what is paid and dated up to the day, by the share that left each owner's funds", () => {
+    const result = settle([
+      payment(["conta-ana", "conta-beto"], "2026-12-01", 1000),
+      payment(["conta-beto"], "2026-12-05", 300),
+      payment(["conta-ana"], "2026-12-20", 9000, false),
+      payment(["conta-ana"], "2027-01-05", 700),
+      payment(["conjunta"], "2026-12-06", 400),
+    ]);
+
+    expect(result?.people.map((person) => person.paid)).toEqual([500, 800]);
+    expect(result?.owes).toMatchObject({ from: "Ana", to: "Beto", amount: 150 });
+  });
+
+  it("settles with a transfer between the two and ignores one between funds of the same owner", () => {
+    const result = settle(
+      [payment(["conta-ana"], "2026-12-10", 4800)],
+      [transfer("conta-beto", "conta-ana", "2026-12-20", 2400), transfer("reserva-ana", "conta-ana", "2026-12-21", 900)],
+    );
+
+    expect(result?.people).toEqual([
+      { owner: "Ana", paid: 4800, sent: 0, received: 2400, total: 2400 },
+      { owner: "Beto", paid: 0, sent: 2400, received: 0, total: 2400 },
+    ]);
+    expect(result?.owes).toBeNull();
+  });
+
+  it("reports a transfer that is still to come as planned, without settling yet", () => {
+    const result = settle(
+      [payment(["conta-ana"], "2026-12-10", 4800)],
+      [transfer("conta-beto", "conta-ana", "2027-01-10", 2000)],
+    );
+
+    expect(result?.owes).toEqual({ from: "Beto", to: "Ana", amount: 2400, planned: 2000 });
+  });
+
+  it("counts money moved into a shared fund as put in by whoever sent it", () => {
+    const result = settle([], [transfer("conta-ana", "conjunta", "2026-12-10", 1000)]);
+
+    expect(result?.owes).toMatchObject({ from: "Beto", to: "Ana", amount: 500 });
+  });
+
+  it("needs exactly two owners", () => {
+    const one = buildSettlement({
+      funds: funds.filter((fund) => fund.owner !== "Beto"),
+      payments: [],
+      transfers: [],
+      date: "2026-12-25",
+      sharedOwner: "Os dois",
+    });
+
+    expect(one).toBeNull();
+  });
+});

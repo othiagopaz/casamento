@@ -9,11 +9,12 @@ import { FinanceView } from "@/modules/financeiro/finance-view";
 export const metadata: Metadata = { title: "Financeiro" };
 
 export default async function FinancePage() {
-  const [settings, funds, entries, payments] = await Promise.all([
+  const [settings, funds, entries, payments, transfers] = await Promise.all([
     getSettings(),
     listDocs("funds"),
     listDocs("fundEntries"),
     listDocs("payments"),
+    listDocs("transfers"),
   ]);
   const today = todayISO();
   const currentMonth = monthOf(today);
@@ -24,6 +25,7 @@ export default async function FinancePage() {
       funds={byOrder(funds)}
       entries={entries}
       payments={payments}
+      transfers={transfers}
       today={today}
       untilMonth={weddingMonth > currentMonth ? weddingMonth : addMonths(currentMonth, 11)}
       partners={[settings.partner1 || "Noiva", settings.partner2 || "Noivo"]}
