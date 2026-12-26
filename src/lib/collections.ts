@@ -3,6 +3,7 @@ import { z } from "zod";
 import { settingsSchema } from "@/modules/ajustes/schema";
 import { giftBoxGroupSchema, giftBoxItemSchema } from "@/modules/caixa-padrinhos/schema";
 import { guestSchema } from "@/modules/convidados/schema";
+import { fundEntrySchema, fundSchema, paymentSchema } from "@/modules/financeiro/schema";
 import { makeupLookSchema, makeupStepSchema } from "@/modules/maquiagem/schema";
 import { songMomentSchema } from "@/modules/musicas/schema";
 import { quoteCategorySchema, quoteSchema } from "@/modules/orcamentos/schema";
@@ -19,6 +20,9 @@ export const collections = {
   makeupLooks: makeupLookSchema,
   giftBoxItems: giftBoxItemSchema,
   giftBoxGroups: giftBoxGroupSchema,
+  funds: fundSchema,
+  fundEntries: fundEntrySchema,
+  payments: paymentSchema,
 } as const;
 
 export type CollectionName = keyof typeof collections;

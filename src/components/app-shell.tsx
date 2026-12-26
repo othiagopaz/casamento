@@ -9,6 +9,9 @@ import { logout } from "@/app/login/actions";
 import { cn } from "@/lib/format";
 import { navItems } from "@/lib/nav";
 
+// The phone's bottom bar has room for six tabs; the couple's name in the top bar already leads home.
+const mobileNavItems = navItems.filter((item) => item.href !== "/");
+
 const isActive = (pathname: string, href: string) =>
   href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 
@@ -75,7 +78,7 @@ export function AppShell({ coupleName, children }: { coupleName: string; childre
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-line bg-surface/95 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
-        {navItems.map((item) => (
+        {mobileNavItems.map((item) => (
           <Link
             key={item.href}
             href={item.href}
