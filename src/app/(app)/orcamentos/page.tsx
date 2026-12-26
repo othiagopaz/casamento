@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { byOrder, listDocs } from "@/lib/data";
+import { mainList } from "@/modules/convidados/lists";
 import { QuotesView } from "@/modules/orcamentos/quotes-view";
 
 export const metadata: Metadata = { title: "Orçamentos" };
@@ -21,7 +22,7 @@ export default async function QuotesPage({ searchParams }: PageProps<"/orcamento
       categories={ordered}
       selected={selected}
       quotes={quotes}
-      guestListSize={guests.length}
+      guestListSize={mainList(guests).length}
     />
   );
 }

@@ -6,6 +6,7 @@ import { byOrder, listDocs } from "@/lib/data";
 import { daysBetween, formatDate, plural, todayISO } from "@/lib/format";
 import { navItems } from "@/lib/nav";
 import { coupleName, getSettings } from "@/modules/ajustes/settings";
+import { mainList } from "@/modules/convidados/lists";
 
 function countdownText(weddingDate: string): string {
   const days = daysBetween(todayISO(), weddingDate);
@@ -16,7 +17,7 @@ function countdownText(weddingDate: string): string {
 }
 
 export default async function HomePage() {
-  const [settings, guests, categories, quotes, moments] = await Promise.all([
+  const [settings, everyGuest, categories, quotes, moments] = await Promise.all([
     getSettings(),
     listDocs("guests"),
     listDocs("quoteCategories"),
@@ -24,6 +25,7 @@ export default async function HomePage() {
     listDocs("songMoments"),
   ]);
 
+  const guests = mainList(everyGuest);
   const attendants = guests.filter((guest) => guest.isAttendant).length;
   const sides = [settings.partner1, settings.partner2].filter(Boolean);
   const sideDetail = sides

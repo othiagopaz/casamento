@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { Dialog, DialogActions } from "@/components/dialog";
+import { Segmented } from "@/components/segmented";
 import { Button, ErrorNote, Field, Input, Select } from "@/components/ui";
 import type { Doc } from "@/lib/collections";
 import { formatDecimalInput, parseDecimal } from "@/lib/format";
@@ -10,7 +11,6 @@ import { useDocActions } from "@/lib/use-doc-actions";
 
 import { recordDone, payingFunds, shiftDateByMonths } from "./cashflow";
 import { SPLIT_BETWEEN_FUNDS } from "./schema";
-import { Segmented } from "./segmented";
 
 export type FundDoc = Doc<"funds">;
 export type EntryDoc = Doc<"fundEntries">;

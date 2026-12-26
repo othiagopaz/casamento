@@ -13,6 +13,8 @@ export const demoData: DemoData = {
     { name: "Fábio Modelo", category: "Amigo", side: "Beto", sex: "H", isAttendant: true },
     { name: "Gina Teste", category: "Família", side: "Beto", sex: "M", notes: "Vegetariana" },
     { name: "Hugo Teste", category: "Amigo", side: "Beto", sex: "H" },
+    { name: "Igor Suplente", category: "Trabalho", side: "Ana", sex: "H", reserve: true },
+    { name: "Júlia Suplente", category: "Amigo", side: "Beto", sex: "M", reserve: true, notes: "Entra se abrir vaga" },
   ],
   quoteCategories: [
     {

@@ -3,6 +3,7 @@
 import { ArrowLeftRight, Check, ChevronDown, CircleAlert, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 
+import { Segmented } from "@/components/segmented";
 import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader, Stat } from "@/components/ui";
 import { cn, formatDate, formatDecimalInput, formatMoney, formatMonth, plural } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
@@ -32,7 +33,6 @@ import {
   type TransferDoc,
   kindLabels,
 } from "./finance-dialogs";
-import { Segmented } from "./segmented";
 import { buildSettlement } from "./settlement";
 
 type Tab = "meses" | "lancamentos";
