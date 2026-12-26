@@ -9,6 +9,7 @@ import { cn, formatDate } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
 import { LookDialog } from "./look-dialog";
+import { makeupProductResultKey } from "./schema";
 
 type StepDoc = Doc<"makeupSteps">;
 type LookDoc = Doc<"makeupLooks">;
@@ -84,7 +85,7 @@ function Diary({ steps, looks, onEdit }: { steps: StepDoc[]; looks: LookDoc[]; o
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       {looks.map((look) => {
-        const used = steps.filter((step) => look.picks[step.id]);
+        const used = steps.filter((step) => (look.picks[step.id]?.length ?? 0) > 0);
         return (
           <Card key={look.id} className="p-5">
             <div className="flex items-start justify-between gap-3">
@@ -117,7 +118,21 @@ function Diary({ steps, looks, onEdit }: { steps: StepDoc[]; looks: LookDoc[]; o
               {used.map((step) => (
                 <div key={step.id} className="min-w-0">
                   <dt className="text-xs text-muted">{step.name}</dt>
-                  <dd className="truncate font-medium">{look.picks[step.id]}</dd>
+                  <dd className="mt-1 flex flex-col gap-1.5">
+                    {look.picks[step.id].map((productName) => {
+                      const result = look.productResults[makeupProductResultKey(step.id, productName)] ?? "unrated";
+                      return (
+                        <div key={productName} className="flex min-w-0 items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-sm font-medium">{productName}</span>
+                          <Badge
+                            tone={result === "approved" ? "accent" : result === "rejected" ? "danger" : "neutral"}
+                          >
+                            {result === "approved" ? "Aprovado" : result === "rejected" ? "Reprovado" : "Não avaliado"}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+                  </dd>
                 </div>
               ))}
             </dl>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Star } from "lucide-react";
+import { Plus, Star } from "lucide-react";
 import { useState, useTransition } from "react";
 
 import { Dialog, DialogActions } from "@/components/dialog";
@@ -8,11 +8,10 @@ import { Button, ErrorNote, Field, Input, Select, Textarea } from "@/components/
 import { createDoc, deleteDoc, updateDoc } from "@/lib/actions";
 import type { Doc } from "@/lib/collections";
 import { cn } from "@/lib/format";
+import { makeupProductResultKey, type MakeupResult } from "./schema";
 
 type StepDoc = Doc<"makeupSteps">;
 type LookDoc = Doc<"makeupLooks">;
-
-const OTHER = "__outro__";
 
 export function LookDialog({
   editing,
@@ -31,33 +30,64 @@ export function LookDialog({
   const startingPoint = existing ?? previous;
   const [date, setDate] = useState(existing?.date ?? today);
   const [title, setTitle] = useState(existing?.title ?? "");
-  const [picks, setPicks] = useState<Record<string, string>>(startingPoint?.picks ?? {});
+  const [picks, setPicks] = useState<Record<string, string[]>>(startingPoint?.picks ?? {});
   const [typed, setTyped] = useState<Record<string, string>>({});
+  const [productResults, setProductResults] = useState<Record<string, MakeupResult>>(existing?.productResults ?? {});
   const [rating, setRating] = useState(existing?.rating ?? 0);
   const [result, setResult] = useState(existing?.result ?? "unrated");
   const [notes, setNotes] = useState(existing?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const resolvedPick = (stepId: string) =>
-    (picks[stepId] === OTHER ? (typed[stepId] ?? "") : (picks[stepId] ?? "")).trim();
+  const toggleProduct = (stepId: string, productName: string) => {
+    setPicks((current) => {
+      const selected = current[stepId] ?? [];
+      const next = selected.includes(productName)
+        ? selected.filter((name) => name !== productName)
+        : [...selected, productName];
+      return { ...current, [stepId]: next };
+    });
+  };
+
+  const addTypedProduct = (step: StepDoc) => {
+    const name = (typed[step.id] ?? "").trim();
+    if (!name) return;
+    const canonicalName = step.products.find((product) => product.name.toLowerCase() === name.toLowerCase())?.name ?? name;
+    setPicks((current) => {
+      const selected = current[step.id] ?? [];
+      return selected.some((product) => product.toLowerCase() === canonicalName.toLowerCase())
+        ? current
+        : { ...current, [step.id]: [...selected, canonicalName] };
+    });
+    setTyped((current) => ({ ...current, [step.id]: "" }));
+  };
 
   const save = () =>
     startTransition(async () => {
-      const finalPicks: Record<string, string> = {};
+      const finalPicks: Record<string, string[]> = {};
       for (const step of steps) {
-        const pick = resolvedPick(step.id);
-        if (!pick) continue;
-        finalPicks[step.id] = pick;
-        const known = step.products.some((product) => product.name.toLowerCase() === pick.toLowerCase());
-        if (!known) {
+        const selected = [...new Set((picks[step.id] ?? []).map((name) => name.trim()).filter(Boolean))];
+        if (selected.length === 0) continue;
+        finalPicks[step.id] = selected;
+        const addedProducts = selected
+          .filter((name) => !step.products.some((product) => product.name.toLowerCase() === name.toLowerCase()))
+          .map((name) => ({ id: crypto.randomUUID(), name, availability: "unknown" as const }));
+        if (addedProducts.length > 0) {
           const added = await updateDoc("makeupSteps", step.id, {
-            products: [...step.products, { id: crypto.randomUUID(), name: pick, availability: "unknown" }],
+            products: [...step.products, ...addedProducts],
           });
           if (!added.ok) return setError(added.error);
         }
       }
-      const data = { date, title, picks: finalPicks, rating, result, notes };
+      const finalProductResults = Object.fromEntries(
+        Object.entries(finalPicks).flatMap(([stepId, products]) =>
+          products.map((product) => {
+            const key = makeupProductResultKey(stepId, product);
+            return [key, productResults[key] ?? "unrated"];
+          }),
+        ),
+      );
+      const data = { date, title, picks: finalPicks, productResults: finalProductResults, rating, result, notes };
       const saved = existing
         ? await updateDoc("makeupLooks", existing.id, data)
         : await createDoc("makeupLooks", data);
@@ -91,52 +121,79 @@ export function LookDialog({
           </Select>
         </Field>
 
-        <fieldset>
-          <legend className="text-[13px] font-medium text-muted">Produtos usados, na ordem</legend>
+        <fieldset className="flex flex-col gap-4">
+          <legend className="text-[13px] font-medium text-muted">Produtos usados e resultado de cada um</legend>
           {!existing && previous ? (
-            <p className="mt-1 text-xs text-muted">Já veio preenchido com a sua última make. Troque só o que mudou.</p>
+            <p className="mt-1 text-xs text-muted">Os produtos da sua última make já estão marcados. Ajuste os que mudaram.</p>
           ) : null}
-          <ol className="mt-3 flex flex-col gap-2.5">
-            {steps.map((step, index) => {
-              const value = picks[step.id] ?? "";
-              const isListed = step.products.some((product) => product.name === value);
-              return (
-                <li key={step.id} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-2">
-                  <span className="truncate text-[15px]">
-                    <span className="mr-1.5 text-muted tabular-nums">{index + 1}.</span>
-                    {step.name}
-                  </span>
-                  <div className="flex flex-col gap-1.5">
-                    <Select
-                      value={value}
-                      onChange={(event) => setPicks({ ...picks, [step.id]: event.target.value })}
-                      aria-label={`Produto para ${step.name}`}
-                      className={cn("h-9 text-sm", !value && "text-muted")}
-                    >
-                      <option value="">Não usei</option>
-                      {step.products.map((product) => (
-                        <option key={product.id} value={product.name}>
-                          {product.name}
-                        </option>
-                      ))}
-                      {value && value !== OTHER && !isListed ? <option value={value}>{value}</option> : null}
-                      <option value={OTHER}>Outro produto…</option>
-                    </Select>
-                    {value === OTHER ? (
-                      <Input
-                        value={typed[step.id] ?? ""}
-                        onChange={(event) => setTyped({ ...typed, [step.id]: event.target.value })}
-                        placeholder="Qual produto?"
-                        aria-label={`Novo produto para ${step.name}`}
-                        autoFocus
-                        className="h-9 text-sm"
-                      />
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+          {steps.map((step, index) => {
+            const selected = picks[step.id] ?? [];
+            const customProducts = selected.filter(
+              (name) => !step.products.some((product) => product.name.toLowerCase() === name.toLowerCase()),
+            );
+            const productNames = [...step.products.map((product) => product.name), ...customProducts];
+
+            return (
+              <section key={step.id} className="min-w-0">
+                <h3 className="mb-2 truncate text-sm font-medium">
+                  <span className="mr-1.5 text-muted tabular-nums">{index + 1}.</span>
+                  {step.name}
+                </h3>
+                <div className="flex flex-col gap-2">
+                  {productNames.map((productName) => {
+                    const isSelected = selected.some((name) => name.toLowerCase() === productName.toLowerCase());
+                    const key = makeupProductResultKey(step.id, productName);
+                    return (
+                      <div key={key} className="grid grid-cols-[minmax(0,1fr)_9rem] items-center gap-2">
+                        <label className="flex min-h-10 min-w-0 items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleProduct(step.id, productName)}
+                            className="size-4 shrink-0 accent-accent"
+                          />
+                          <span className="min-w-0 truncate">{productName}</span>
+                        </label>
+                        {isSelected ? (
+                          <Select
+                            value={productResults[key] ?? "unrated"}
+                            onChange={(event) =>
+                              setProductResults({ ...productResults, [key]: event.target.value as MakeupResult })
+                            }
+                            aria-label={`Resultado de ${productName} em ${step.name}`}
+                            className="h-9 px-2 text-xs"
+                          >
+                            <option value="unrated">Não avaliado</option>
+                            <option value="approved">Aprovado</option>
+                            <option value="rejected">Reprovado</option>
+                          </Select>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <Input
+                    value={typed[step.id] ?? ""}
+                    onChange={(event) => setTyped({ ...typed, [step.id]: event.target.value })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addTypedProduct(step);
+                      }
+                    }}
+                    placeholder="Adicionar outro produto"
+                    aria-label={`Outro produto para ${step.name}`}
+                    className="h-9 text-sm"
+                  />
+                  <Button type="button" size="sm" className="h-9" onClick={() => addTypedProduct(step)}>
+                    <Plus className="size-3.5" />
+                    Adicionar
+                  </Button>
+                </div>
+              </section>
+            );
+          })}
           {steps.length === 0 ? (
             <p className="mt-2 text-sm text-muted">Cadastre as etapas na aba Nécessaire primeiro.</p>
           ) : null}
