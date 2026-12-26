@@ -23,6 +23,7 @@ import { cn } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
 import { mainList, reserveList } from "./lists";
+import { getsSandals, sandalSummary } from "./sandals";
 import { type Guest, guestSexOptions } from "./schema";
 
 type GuestDoc = Doc<"guests">;
@@ -80,14 +81,7 @@ export function GuestsView({ guests: everyone, sides }: { guests: GuestDoc[]; si
     );
   }, [listed, search, side, category, onlyAttendants]);
 
-  const sandalTally = useMemo(() => {
-    const tally = new Map<string, number>();
-    for (const guest of guests) {
-      if (guest.sandalSize) tally.set(guest.sandalSize, (tally.get(guest.sandalSize) ?? 0) + 1);
-    }
-    return [...tally.entries()].sort(([a], [b]) => a.localeCompare(b, "pt-BR", { numeric: true }));
-  }, [guests]);
-  const withoutSandalSize = guests.filter((guest) => !guest.sandalSize).length;
+  const sandals = useMemo(() => sandalSummary(guests), [guests]);
 
   return (
     <>
@@ -111,11 +105,11 @@ export function GuestsView({ guests: everyone, sides }: { guests: GuestDoc[]; si
         />
         <Stat
           label="Chinelos"
-          value={`${guests.length - withoutSandalSize}/${guests.length}`}
+          value={`${sandals.sized}/${sandals.needed}`}
           detail={
-            sandalTally.length > 0
-              ? sandalTally.map(([size, count]) => `${size} ×${count}`).join(" · ")
-              : "Nenhum tamanho anotado ainda"
+            sandals.sizes.length > 0
+              ? `Só mulheres · ${sandals.sizes.map(([size, count]) => `${size} ×${count}`).join(" · ")}`
+              : "Só mulheres · nenhum tamanho anotado ainda"
           }
         />
       </section>
@@ -213,7 +207,7 @@ export function GuestsView({ guests: everyone, sides }: { guests: GuestDoc[]; si
                   {guest.notes ? <span className="block truncate text-sm text-muted">{guest.notes}</span> : null}
                 </span>
                 <span className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                  {guest.sandalSize ? <Badge>Chinelo {guest.sandalSize}</Badge> : null}
+                  {guest.sandalSize && getsSandals(guest) ? <Badge>Chinelo {guest.sandalSize}</Badge> : null}
                   {guest.category ? <Badge>{guest.category}</Badge> : null}
                   {guest.side ? <Badge tone="accent">{guest.side}</Badge> : null}
                 </span>
@@ -330,7 +324,8 @@ function GuestDialog({
               value={form.sandalSize}
               onChange={(event) => set("sandalSize", event.target.value)}
               inputMode="numeric"
-              placeholder="37/38"
+              disabled={!getsSandals(form)}
+              placeholder={getsSandals(form) ? "37/38" : "Só para mulheres"}
             />
           </Field>
         </div>
