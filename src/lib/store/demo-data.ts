@@ -1,4 +1,5 @@
 import type { CollectionName, DocInput } from "../collections";
+import { makeupProductResultKey } from "@/modules/maquiagem/schema";
 
 type DemoData = { [C in CollectionName]: (DocInput<C> & { id?: string })[] };
 
@@ -97,9 +98,15 @@ export const demoData: DemoData = {
     {
       date: "2026-12-20",
       title: "Teste 1",
-      picks: { "demo-hidratante": "Marca A", "demo-base": "Marca B", "demo-blush": "Marca D" },
+      picks: { "demo-hidratante": ["Marca A"], "demo-base": ["Marca B", "Marca C"], "demo-blush": ["Marca D"] },
+      productResults: {
+        [makeupProductResultKey("demo-hidratante", "Marca A")]: "approved",
+        [makeupProductResultKey("demo-base", "Marca B")]: "approved",
+        [makeupProductResultKey("demo-base", "Marca C")]: "rejected",
+        [makeupProductResultKey("demo-blush", "Marca D")]: "approved",
+      },
       rating: 4,
-      result: "approved",
+      result: "rejected",
       notes: "A base ficou ótima, o blush sumiu rápido.",
     },
   ],
