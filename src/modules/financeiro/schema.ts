@@ -29,6 +29,7 @@ export const paymentSchema = z.object({
   amount,
   dueDate: isoDate,
   fundId: z.string().default(SPLIT_BETWEEN_FUNDS),
+  fundIds: z.array(z.string().min(1)).max(50).default([]),
   paid: z.boolean().default(false),
 });
 

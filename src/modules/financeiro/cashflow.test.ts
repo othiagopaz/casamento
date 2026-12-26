@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addMonths, balancesOn, buildCashflow, paymentMonth, shiftDateByMonths } from "./cashflow";
+import { addMonths, balancesOn, buildCashflow, payingFunds, paymentMonth, shiftDateByMonths } from "./cashflow";
 
 const ana = { id: "ana", monthlyRate: 1 };
 const beto = { id: "beto", monthlyRate: 0 };
@@ -11,6 +11,7 @@ const interest = (fundId: string, date: string, amount: number) =>
   ({ fundId, kind: "interest", date, amount }) as const;
 const payment = (fundId: string, dueDate: string, amount: number, paid = false) => ({
   fundId,
+  fundIds: [] as string[],
   dueDate,
   amount,
   paid,
@@ -140,6 +141,34 @@ describe("buildCashflow", () => {
     expect(paymentMonth(payment("beto", "2026-11-20", 250), "2026-12")).toBe("2026-12");
     expect(paymentMonth(payment("beto", "2026-11-20", 250, true), "2026-12")).toBe("2026-11");
     expect(paymentMonth(payment("beto", "2027-03-05", 250), "2026-12")).toBe("2027-03");
+  });
+
+  it("splits a payment only between the funds chosen for it", () => {
+    const checking = { id: "conta-ana", monthlyRate: 0 };
+    const funds = [ana, beto, checking];
+    const [month] = buildCashflow({
+      funds,
+      entries: [],
+      payments: [
+        { ...payment("", "2027-01-10", 100.01), fundIds: ["conta-ana", "beto"] },
+        { ...payment("ana", "2027-01-12", 40), fundIds: ["conta-ana"] },
+        { ...payment("ana", "2027-01-15", 9), fundIds: ["caixinha-apagada"] },
+      ],
+      currentMonth: "2027-01",
+      untilMonth: "2027-01",
+    });
+
+    expect(month.funds.map((fund) => fund.outflows)).toEqual([9, 50.01, 90]);
+    expect(month.outflows).toBe(149.01);
+  });
+
+  it("names the paying funds in the funds' order, falling back to the old single choice and then to all", () => {
+    const all = ["ana", "beto", "conta-ana"];
+
+    expect(payingFunds({ fundId: "", fundIds: ["conta-ana", "ana"] }, all)).toEqual(["ana", "conta-ana"]);
+    expect(payingFunds({ fundId: "beto", fundIds: [] }, all)).toEqual(["beto"]);
+    expect(payingFunds({ fundId: "", fundIds: [] }, all)).toEqual(all);
+    expect(payingFunds({ fundId: "caixinha-apagada", fundIds: ["outra-apagada"] }, all)).toEqual(all);
   });
 
   it("ignores entries of a fund that no longer exists", () => {
