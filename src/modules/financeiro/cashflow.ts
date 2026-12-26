@@ -1,6 +1,6 @@
 type FundRef = { id: string; monthlyRate: number };
 type EntryRef = { fundId: string; kind: "contribution" | "interest"; date: string; amount: number };
-type PaymentRef = { fundId: string; dueDate: string; amount: number; paid: boolean };
+type PaymentRef = { fundId: string; fundIds: string[]; dueDate: string; amount: number; paid: boolean };
 
 export type Ledger = { funds: FundRef[]; entries: EntryRef[]; payments: PaymentRef[] };
 
@@ -45,9 +45,19 @@ export function paymentMonth(payment: { dueDate: string; paid: boolean }, curren
   return payment.paid || month >= currentMonth ? month : currentMonth;
 }
 
-function paymentShares(payment: PaymentRef, fundIds: string[]): [string, number][] {
+/**
+ * The funds a payment leaves from, in the funds' own order: the ones chosen in `fundIds`,
+ * else the single `fundId` of older records, else every fund.
+ */
+export function payingFunds(payment: { fundId: string; fundIds: string[] }, allFundIds: string[]): string[] {
+  const chosen = allFundIds.filter((fundId) => payment.fundIds.includes(fundId));
+  if (chosen.length > 0) return chosen;
+  return allFundIds.includes(payment.fundId) ? [payment.fundId] : allFundIds;
+}
+
+function paymentShares(payment: PaymentRef, allFundIds: string[]): [string, number][] {
+  const fundIds = payingFunds(payment, allFundIds);
   const cents = toCents(payment.amount);
-  if (fundIds.includes(payment.fundId)) return [[payment.fundId, cents]];
   const base = Math.floor(cents / fundIds.length);
   const leftover = cents - base * fundIds.length;
   return fundIds.map((fundId, index) => [fundId, base + (index < leftover ? 1 : 0)]);

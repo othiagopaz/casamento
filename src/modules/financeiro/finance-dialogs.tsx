@@ -8,7 +8,7 @@ import type { Doc } from "@/lib/collections";
 import { formatDecimalInput, parseDecimal } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
-import { shiftDateByMonths } from "./cashflow";
+import { payingFunds, shiftDateByMonths } from "./cashflow";
 import { SPLIT_BETWEEN_FUNDS } from "./schema";
 import { Segmented } from "./segmented";
 
@@ -58,12 +58,20 @@ export function RecordDialog({
   const [fundId, setFundId] = useState(entry?.fundId ?? payment?.fundId ?? "");
   const [text, setText] = useState(entry?.note ?? payment?.description ?? "");
   const [paid, setPaid] = useState(payment?.paid ?? false);
+  const [payFrom, setPayFrom] = useState<string[]>(() => {
+    const fundIds = funds.map((fund) => fund.id);
+    if (payment) return payingFunds(payment, fundIds);
+    return fundIds.length === 1 ? fundIds : [];
+  });
   const [repeat, setRepeat] = useState("1");
   const [formError, setFormError] = useState<string | null>(null);
 
   const knownFund = funds.some((fund) => fund.id === fundId);
   const entryFundId = knownFund ? fundId : funds.length === 1 ? funds[0].id : "";
-  const paymentFundId = knownFund ? fundId : SPLIT_BETWEEN_FUNDS;
+  const paymentFunds = {
+    fundIds: funds.map((fund) => fund.id).filter((id) => payFrom.includes(id)),
+    fundId: payFrom.length === 1 ? payFrom[0] : SPLIT_BETWEEN_FUNDS,
+  };
   const canRepeat = isNew && (kind === "contribution" || (kind === "payment" && !paid));
   const dateLabel =
     kind === "contribution"
@@ -80,6 +88,10 @@ export function RecordDialog({
       setFormError("Informe um valor maior que zero.");
       return;
     }
+    if (kind === "payment" && paymentFunds.fundIds.length === 0) {
+      setFormError("Marque de qual caixinha a saída sai.");
+      return;
+    }
     setFormError(null);
 
     if (entry) {
@@ -90,7 +102,7 @@ export function RecordDialog({
       actions.update(
         "payments",
         payment.id,
-        { description: text, amount: value, dueDate: date, fundId: paymentFundId, paid },
+        { description: text, amount: value, dueDate: date, ...paymentFunds, paid },
         onClose,
       );
       return;
@@ -108,7 +120,7 @@ export function RecordDialog({
         const description = count > 1 ? `${text.trim()} (${index + 1}/${count})` : text;
         actions.create(
           "payments",
-          { description, amount: value, dueDate: when, fundId: paymentFundId, paid },
+          { description, amount: value, dueDate: when, ...paymentFunds, paid },
           next,
         );
       } else {
@@ -202,16 +214,35 @@ export function RecordDialog({
         ) : null}
 
         {kind === "payment" ? (
-          <Field label={paid ? "De qual caixinha saiu" : "De qual caixinha sai"}>
-            <Select value={paymentFundId} onChange={(event) => setFundId(event.target.value)}>
-              <option value={SPLIT_BETWEEN_FUNDS}>Dividir igualmente entre as caixinhas</option>
+          <div role="group" aria-labelledby="pay-from-label" className="flex flex-col gap-1.5">
+            <span id="pay-from-label" className="text-[13px] font-medium text-muted">
+              {paid ? "De qual caixinha saiu" : "De qual caixinha sai"}
+            </span>
+            <div className="divide-y divide-line rounded-lg border border-line">
               {funds.map((fund) => (
-                <option key={fund.id} value={fund.id}>
-                  {fund.name}
-                </option>
+                <label key={fund.id} className="flex min-h-11 items-center gap-3 px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={payFrom.includes(fund.id)}
+                    onChange={(event) => {
+                      setFormError(null);
+                      setPayFrom(
+                        event.target.checked ? [...payFrom, fund.id] : payFrom.filter((id) => id !== fund.id),
+                      );
+                    }}
+                    className="size-5 shrink-0 accent-accent"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-[15px]">{fund.name}</span>
+                  {fund.owner && fund.owner !== fund.name ? (
+                    <span className="shrink-0 text-xs text-muted">{fund.owner}</span>
+                  ) : null}
+                </label>
               ))}
-            </Select>
-          </Field>
+            </div>
+            <span className="text-xs text-muted">
+              Marque mais de uma para dividir o valor igualmente entre elas.
+            </span>
+          </div>
         ) : (
           <Field
             label="Caixinha"

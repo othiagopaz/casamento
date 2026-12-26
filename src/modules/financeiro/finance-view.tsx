@@ -7,7 +7,7 @@ import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader, Stat } from "@/
 import { cn, formatDate, formatDecimalInput, formatMoney, formatMonth, plural } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
-import { type Flow, balancesOn, buildCashflow, monthOf, paymentMonth } from "./cashflow";
+import { type Flow, balancesOn, buildCashflow, monthOf, payingFunds, paymentMonth } from "./cashflow";
 import {
   type EntryDoc,
   type FundDoc,
@@ -105,6 +105,14 @@ export function FinanceView({
   const firstShortfall = months.find((month) => month.month >= currentMonth && month.closing < 0);
   const fundNames = new Map(funds.map((fund) => [fund.id, fund.name]));
 
+  const fundIds = funds.map((fund) => fund.id);
+  const paidFromLabel = (payment: PaymentDoc) => {
+    const paying = payingFunds(payment, fundIds);
+    if (paying.length === 1) return fundNames.get(paying[0]) ?? "";
+    const names = paying.map((fundId) => fundNames.get(fundId)).join(" + ");
+    return paying.length === fundIds.length ? "Dividida entre todas" : `Dividida: ${names}`;
+  };
+
   const records: LedgerRecord[] = [
     ...entries.map((entry) => ({
       id: entry.id,
@@ -128,7 +136,7 @@ export function FinanceView({
       label: payment.paid ? "Saída paga" : payment.dueDate < today ? "Saída em atraso" : "Saída prevista",
       overdue: !payment.paid && payment.dueDate < today,
       title: payment.description,
-      fund: fundNames.get(payment.fundId) ?? "Dividida",
+      fund: paidFromLabel(payment),
       amount: payment.amount,
       edit: { mode: "payment", doc: payment } as const,
     })),
@@ -339,7 +347,9 @@ export function FinanceView({
         inUse={
           editingFund !== null &&
           (entries.some((entry) => entry.fundId === editingFund.id) ||
-            payments.some((payment) => payment.fundId === editingFund.id))
+            payments.some(
+              (payment) => payment.fundId === editingFund.id || payment.fundIds.includes(editingFund.id),
+            ))
         }
         onClose={() => setFundEditing(null)}
       />

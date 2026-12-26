@@ -133,7 +133,7 @@ export const demoData: DemoData = {
   ],
   payments: [
     { description: "Espaço Jardim — sinal", amount: 6000, dueDate: "2026-12-10", paid: true },
-    { description: "Doceria Modelo", amount: 1350, dueDate: "2027-02-20", fundId: "demo-caixinha-beto" },
+    { description: "Doceria Modelo", amount: 1350, dueDate: "2027-02-20", fundIds: ["demo-caixinha-beto"] },
     { description: "Espaço Jardim — parcela final", amount: 30500, dueDate: "2027-08-18" },
   ],
 };
