@@ -83,6 +83,22 @@ export function transferMonth(transfer: { date: string; done: boolean }, current
   return transfer.done || month >= currentMonth ? month : currentMonth;
 }
 
+/** A day after every record: read "up to" it, a ledger gives everything it holds. */
+export const END_OF_TIME = "9999-12-31";
+
+/** The same records as if every plan had come true: contributions and transfers made, payments paid. */
+export function asIfAllDone({
+  entries,
+  payments,
+  transfers,
+}: Pick<Ledger, "entries" | "payments" | "transfers">): Pick<Ledger, "entries" | "payments" | "transfers"> {
+  return {
+    entries: entries.map((entry) => ({ ...entry, done: true })),
+    payments: payments.map((payment) => ({ ...payment, paid: true })),
+    transfers: transfers.map((transfer) => ({ ...transfer, done: true })),
+  };
+}
+
 /** The month a payment weighs on: its own, or the current one while it is overdue and still unpaid. */
 export function paymentMonth(payment: { dueDate: string; paid: boolean }, currentMonth: string): string {
   const month = monthOf(payment.dueDate);

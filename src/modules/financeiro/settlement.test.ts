@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { END_OF_TIME, asIfAllDone } from "./cashflow";
 import { buildSettlement } from "./settlement";
 
 const funds = [
@@ -110,6 +111,23 @@ describe("buildSettlement", () => {
 
     expect(result?.people.map((person) => person.contributed)).toEqual([2500, 0]);
     expect(result?.owes).toMatchObject({ from: "Beto", to: "Ana", amount: 2400 });
+  });
+
+  it("reads the plans as done when asked how it ends with everything carried out", () => {
+    const plans = {
+      entries: [contribution("conta-beto", "2027-01-05", 2400, false)],
+      payments: [payment(["conta-ana"], "2026-12-10", 4800), payment(["conta-beto"], "2027-03-01", 1000, false)],
+      transfers: [transfer("conta-beto", "conta-ana", "2027-01-10", 2400, false)],
+    };
+    const today = buildSettlement({ funds, ...plans, date: "2026-12-25", sharedOwner: "Os dois" });
+    const inTheEnd = buildSettlement({ funds, ...asIfAllDone(plans), date: END_OF_TIME, sharedOwner: "Os dois" });
+
+    expect(today?.owes).toEqual({ from: "Beto", to: "Ana", amount: 2400, planned: 2400 });
+    expect(inTheEnd?.people).toEqual([
+      { owner: "Ana", paid: 4800, sent: 0, received: 2400, total: 2400, contributed: 0 },
+      { owner: "Beto", paid: 1000, sent: 2400, received: 0, total: 3400, contributed: 2400 },
+    ]);
+    expect(inTheEnd?.owes).toEqual({ from: "Ana", to: "Beto", amount: 500, planned: 0 });
   });
 
   it("needs exactly two owners", () => {
