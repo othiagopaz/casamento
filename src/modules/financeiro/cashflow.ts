@@ -1,14 +1,25 @@
 type FundRef = { id: string; monthlyRate: number };
-type EntryRef = { fundId: string; kind: "contribution" | "interest"; date: string; amount: number };
-type PaymentRef = { fundId: string; fundIds: string[]; dueDate: string; amount: number; paid: boolean };
+/** `done` only matters for contributions: one that is not done is still a plan. */
+type EntryRef = {
+  fundId: string;
+  kind: "contribution" | "interest";
+  date: string;
+  amount: number;
+  done: boolean;
+};
+export type PaymentRef = { fundId: string; fundIds: string[]; dueDate: string; amount: number; paid: boolean };
+export type TransferRef = { fromFundId: string; toFundId: string; date: string; amount: number };
 
-export type Ledger = { funds: FundRef[]; entries: EntryRef[]; payments: PaymentRef[] };
+export type Ledger = { funds: FundRef[]; entries: EntryRef[]; payments: PaymentRef[]; transfers: TransferRef[] };
 
+/** `plannedContributions` is the part of `contributions` not made yet; `transfers` is what came in minus what left. */
 export type Flow = {
   opening: number;
   contributions: number;
+  plannedContributions: number;
   interest: number;
   projectedInterest: number;
+  transfers: number;
   outflows: number;
   closing: number;
 };
@@ -16,12 +27,18 @@ export type Flow = {
 export type FundMonth = Flow & { fundId: string };
 export type CashMonth = Flow & { month: string; funds: FundMonth[] };
 
-export type FundBalance = { contributions: number; interest: number; outflows: number; balance: number };
+export type FundBalance = {
+  contributions: number;
+  interest: number;
+  transfers: number;
+  outflows: number;
+  balance: number;
+};
 
 const MAX_MONTHS = 600;
 
-const toCents = (value: number) => Math.round(value * 100);
-const fromCents = (cents: number) => cents / 100;
+export const toCents = (value: number) => Math.round(value * 100);
+export const fromCents = (cents: number) => cents / 100;
 
 export const monthOf = (isoDate: string) => isoDate.slice(0, 7);
 
@@ -37,6 +54,23 @@ export function shiftDateByMonths(isoDate: string, count: number): string {
   const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const day = Math.min(Number(isoDate.slice(8, 10)), lastDay);
   return `${month}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Whether a contribution has already entered the fund. Records from before this mark existed carry
+ * none: they count as made when they were recorded for a day that had already come.
+ */
+export function contributionDone(entry: { done: boolean | null; date: string; createdAt: string }): boolean {
+  return entry.done ?? entry.date <= entry.createdAt.slice(0, 10);
+}
+
+/** The month an entry weighs on: its own, or the current one for a contribution that is overdue and still not made. */
+export function entryMonth(
+  entry: { kind: "contribution" | "interest"; date: string; done: boolean },
+  currentMonth: string,
+): string {
+  const month = monthOf(entry.date);
+  return entry.kind === "interest" || entry.done || month >= currentMonth ? month : currentMonth;
 }
 
 /** The month a payment weighs on: its own, or the current one while it is overdue and still unpaid. */
@@ -55,7 +89,8 @@ export function payingFunds(payment: { fundId: string; fundIds: string[] }, allF
   return allFundIds.includes(payment.fundId) ? [payment.fundId] : allFundIds;
 }
 
-function paymentShares(payment: PaymentRef, allFundIds: string[]): [string, number][] {
+/** How many cents of a payment leave each of its funds: equal parts, the odd cents going to the first ones. */
+export function paymentShares(payment: PaymentRef, allFundIds: string[]): [string, number][] {
   const fundIds = payingFunds(payment, allFundIds);
   const cents = toCents(payment.amount);
   const base = Math.floor(cents / fundIds.length);
@@ -63,12 +98,35 @@ function paymentShares(payment: PaymentRef, allFundIds: string[]): [string, numb
   return fundIds.map((fundId, index) => [fundId, base + (index < leftover ? 1 : 0)]);
 }
 
-type Movement = { contributions: number; interest: number; hasInterest: boolean; outflows: number };
+type Movement = {
+  contributions: number;
+  planned: number;
+  interest: number;
+  hasInterest: boolean;
+  transfers: number;
+  outflows: number;
+};
 
-const NO_MOVEMENT: Movement = { contributions: 0, interest: 0, hasInterest: false, outflows: 0 };
+const NO_MOVEMENT: Movement = {
+  contributions: 0,
+  planned: 0,
+  interest: 0,
+  hasInterest: false,
+  transfers: 0,
+  outflows: 0,
+};
 
 function sumFlows(flows: Flow[]): Flow {
-  const total: Flow = { opening: 0, contributions: 0, interest: 0, projectedInterest: 0, outflows: 0, closing: 0 };
+  const total: Flow = {
+    opening: 0,
+    contributions: 0,
+    plannedContributions: 0,
+    interest: 0,
+    projectedInterest: 0,
+    transfers: 0,
+    outflows: 0,
+    closing: 0,
+  };
   for (const flow of flows) {
     for (const key of Object.keys(total) as (keyof Flow)[]) total[key] += flow[key];
   }
@@ -78,8 +136,10 @@ function sumFlows(flows: Flow[]): Flow {
 const flowFromCents = (flow: Flow): Flow => ({
   opening: fromCents(flow.opening),
   contributions: fromCents(flow.contributions),
+  plannedContributions: fromCents(flow.plannedContributions),
   interest: fromCents(flow.interest),
   projectedInterest: fromCents(flow.projectedInterest),
+  transfers: fromCents(flow.transfers),
   outflows: fromCents(flow.outflows),
   closing: fromCents(flow.closing),
 });
@@ -88,12 +148,15 @@ const flowFromCents = (flow: Flow): Flow => ({
  * Month-by-month cash position of every fund.
  * Interest of a month is what was recorded for it; from `currentMonth` on, a month with nothing
  * recorded is projected from the fund's monthly rate over its opening balance.
- * An unpaid payment that is past due still has to leave the cash, so it counts in the current month.
+ * An unpaid payment that is past due still has to leave the cash, so it counts in the current month;
+ * the same goes for a contribution that was planned for a past month and has not been made.
+ * A transfer only moves money between funds: the total stays the same.
  */
 export function buildCashflow({
   funds,
   entries,
   payments,
+  transfers,
   currentMonth,
   untilMonth,
 }: Ledger & { currentMonth: string; untilMonth: string }): CashMonth[] {
@@ -116,13 +179,20 @@ export function buildCashflow({
 
   for (const entry of entries) {
     if (!fundIds.includes(entry.fundId)) continue;
-    const movement = movementOf(entry.fundId, monthOf(entry.date));
+    const movement = movementOf(entry.fundId, entryMonth(entry, currentMonth));
     if (entry.kind === "interest") {
       movement.interest += toCents(entry.amount);
       movement.hasInterest = true;
     } else {
       movement.contributions += toCents(entry.amount);
+      if (!entry.done) movement.planned += toCents(entry.amount);
     }
+  }
+  for (const transfer of transfers) {
+    const cents = toCents(transfer.amount);
+    const month = monthOf(transfer.date);
+    if (fundIds.includes(transfer.fromFundId)) movementOf(transfer.fromFundId, month).transfers -= cents;
+    if (fundIds.includes(transfer.toFundId)) movementOf(transfer.toFundId, month).transfers += cents;
   }
   for (const payment of payments) {
     for (const [fundId, cents] of paymentShares(payment, fundIds)) {
@@ -144,14 +214,16 @@ export function buildCashflow({
           ? Math.round((Math.max(0, opening) * fund.monthlyRate) / 100)
           : 0;
       const interest = movement.interest + projectedInterest;
-      const closing = opening + movement.contributions + interest - movement.outflows;
+      const closing = opening + movement.contributions + interest + movement.transfers - movement.outflows;
       balances.set(fund.id, closing);
       return {
         fundId: fund.id,
         opening,
         contributions: movement.contributions,
+        plannedContributions: movement.planned,
         interest,
         projectedInterest,
+        transfers: movement.transfers,
         outflows: movement.outflows,
         closing,
       };
@@ -166,15 +238,31 @@ export function buildCashflow({
   return result;
 }
 
-/** What each fund holds at the end of `date`: entries dated up to it, minus the payments already paid. */
-export function balancesOn({ funds, entries, payments }: Ledger, date: string): Map<string, FundBalance> {
+/**
+ * What each fund holds at the end of `date`: contributions already made, interest and transfers dated
+ * up to it, minus the payments already paid.
+ */
+export function balancesOn(
+  { funds, entries, payments, transfers }: Ledger,
+  date: string,
+): Map<string, FundBalance> {
   const fundIds = funds.map((fund) => fund.id);
-  const cents = new Map(fundIds.map((fundId) => [fundId, { contributions: 0, interest: 0, outflows: 0 }]));
+  const cents = new Map(
+    fundIds.map((fundId) => [fundId, { contributions: 0, interest: 0, transfers: 0, outflows: 0 }]),
+  );
 
   for (const entry of entries) {
     const fund = cents.get(entry.fundId);
     if (!fund || entry.date > date) continue;
-    fund[entry.kind === "interest" ? "interest" : "contributions"] += toCents(entry.amount);
+    if (entry.kind === "interest") fund.interest += toCents(entry.amount);
+    else if (entry.done) fund.contributions += toCents(entry.amount);
+  }
+  for (const transfer of transfers) {
+    if (transfer.date > date) continue;
+    const from = cents.get(transfer.fromFundId);
+    const to = cents.get(transfer.toFundId);
+    if (from) from.transfers -= toCents(transfer.amount);
+    if (to) to.transfers += toCents(transfer.amount);
   }
   if (fundIds.length > 0) {
     for (const payment of payments) {
@@ -192,8 +280,9 @@ export function balancesOn({ funds, entries, payments }: Ledger, date: string): 
       {
         contributions: fromCents(fund.contributions),
         interest: fromCents(fund.interest),
+        transfers: fromCents(fund.transfers),
         outflows: fromCents(fund.outflows),
-        balance: fromCents(fund.contributions + fund.interest - fund.outflows),
+        balance: fromCents(fund.contributions + fund.interest + fund.transfers - fund.outflows),
       },
     ]),
   );

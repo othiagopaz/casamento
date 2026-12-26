@@ -133,10 +133,19 @@ export const demoData: DemoData = {
     { fundId: "demo-caixinha-beto", kind: "interest", date: "2026-11-30", amount: 52.1 },
     { fundId: "demo-caixinha-ana", kind: "contribution", date: "2026-12-05", amount: 2000 },
     { fundId: "demo-caixinha-beto", kind: "contribution", date: "2026-12-05", amount: 2500 },
-    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-01-05", amount: 2000 },
-    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-01-05", amount: 2500 },
-    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-02-05", amount: 2000 },
-    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-02-05", amount: 2500 },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-01-05", amount: 2000, done: false },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-01-05", amount: 2500, done: false },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-02-05", amount: 2000, done: false },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-02-05", amount: 2500, done: false },
+  ],
+  transfers: [
+    {
+      fromFundId: "demo-caixinha-ana",
+      toFundId: "demo-caixinha-beto",
+      date: "2026-12-12",
+      amount: 1000,
+      note: "Acerto do sinal do espaço",
+    },
   ],
   payments: [
     { description: "Espaço Jardim — sinal", amount: 6000, dueDate: "2026-12-10", paid: true },

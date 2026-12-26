@@ -18,9 +18,26 @@ export const fundEntrySchema = z.object({
   date: isoDate,
   amount,
   note: z.string().trim().max(200).default(""),
+  /**
+   * Whether a contribution has already entered the fund; `false` is a planned one.
+   * `null` is a record from before this mark existed: `contributionDone` in cashflow.ts decides.
+   */
+  done: z.boolean().nullable().default(null),
 });
 
 export type FundEntry = z.infer<typeof fundEntrySchema>;
+
+export const transferSchema = z
+  .object({
+    fromFundId: z.string().min(1, "Escolha de qual caixinha sai"),
+    toFundId: z.string().min(1, "Escolha para qual caixinha vai"),
+    date: isoDate,
+    amount,
+    note: z.string().trim().max(200).default(""),
+  })
+  .refine((transfer) => transfer.fromFundId !== transfer.toFundId, "Escolha duas caixinhas diferentes");
+
+export type Transfer = z.infer<typeof transferSchema>;
 
 export const SPLIT_BETWEEN_FUNDS = "";
 

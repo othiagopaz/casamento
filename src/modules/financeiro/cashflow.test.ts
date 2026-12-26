@@ -1,14 +1,29 @@
 import { describe, expect, it } from "vitest";
 
-import { addMonths, balancesOn, buildCashflow, payingFunds, paymentMonth, shiftDateByMonths } from "./cashflow";
+import {
+  addMonths,
+  balancesOn,
+  buildCashflow,
+  contributionDone,
+  entryMonth,
+  payingFunds,
+  paymentMonth,
+  shiftDateByMonths,
+} from "./cashflow";
 
 const ana = { id: "ana", monthlyRate: 1 };
 const beto = { id: "beto", monthlyRate: 0 };
 
-const contribution = (fundId: string, date: string, amount: number) =>
-  ({ fundId, kind: "contribution", date, amount }) as const;
+const contribution = (fundId: string, date: string, amount: number, done = true) =>
+  ({ fundId, kind: "contribution", date, amount, done }) as const;
 const interest = (fundId: string, date: string, amount: number) =>
-  ({ fundId, kind: "interest", date, amount }) as const;
+  ({ fundId, kind: "interest", date, amount, done: true }) as const;
+const transfer = (fromFundId: string, toFundId: string, date: string, amount: number) => ({
+  fromFundId,
+  toFundId,
+  date,
+  amount,
+});
 const payment = (fundId: string, dueDate: string, amount: number, paid = false) => ({
   fundId,
   fundIds: [] as string[],
@@ -34,7 +49,14 @@ describe("month helpers", () => {
 describe("buildCashflow", () => {
   it("returns nothing while there are no funds", () => {
     expect(
-      buildCashflow({ funds: [], entries: [], payments: [], currentMonth: "2027-01", untilMonth: "2027-03" }),
+      buildCashflow({
+        funds: [],
+        entries: [],
+        payments: [],
+        transfers: [],
+        currentMonth: "2027-01",
+        untilMonth: "2027-03",
+      }),
     ).toEqual([]);
   });
 
@@ -43,6 +65,7 @@ describe("buildCashflow", () => {
       funds: [beto],
       entries: [contribution("beto", "2026-11-10", 1000), contribution("beto", "2027-01-10", 500)],
       payments: [],
+      transfers: [],
       currentMonth: "2026-12",
       untilMonth: "2027-02",
     });
@@ -57,6 +80,7 @@ describe("buildCashflow", () => {
       funds: [beto],
       entries: [],
       payments: [payment("beto", "2027-05-20", 300)],
+      transfers: [],
       currentMonth: "2027-01",
       untilMonth: "2027-02",
     });
@@ -69,6 +93,7 @@ describe("buildCashflow", () => {
       funds: [ana],
       entries: [contribution("ana", "2026-10-01", 10_000)],
       payments: [],
+      transfers: [],
       currentMonth: "2026-12",
       untilMonth: "2027-01",
     });
@@ -87,6 +112,7 @@ describe("buildCashflow", () => {
         interest("ana", "2026-12-30", 95.5),
       ],
       payments: [],
+      transfers: [],
       currentMonth: "2026-12",
       untilMonth: "2027-01",
     });
@@ -100,6 +126,7 @@ describe("buildCashflow", () => {
       funds: [ana],
       entries: [],
       payments: [payment("ana", "2027-01-10", 500)],
+      transfers: [],
       currentMonth: "2027-01",
       untilMonth: "2027-02",
     });
@@ -117,6 +144,7 @@ describe("buildCashflow", () => {
         payment("", "2027-01-15", 100.01),
         payment("caixinha-apagada", "2027-01-20", 50),
       ],
+      transfers: [],
       currentMonth: "2027-01",
       untilMonth: "2027-01",
     });
@@ -132,6 +160,7 @@ describe("buildCashflow", () => {
       funds: [beto],
       entries: [contribution("beto", "2026-10-01", 1000)],
       payments: [payment("beto", "2026-10-20", 100, true), payment("beto", "2026-11-20", 250)],
+      transfers: [],
       currentMonth: "2026-12",
       untilMonth: "2027-01",
     });
@@ -154,6 +183,7 @@ describe("buildCashflow", () => {
         { ...payment("ana", "2027-01-12", 40), fundIds: ["conta-ana"] },
         { ...payment("ana", "2027-01-15", 9), fundIds: ["caixinha-apagada"] },
       ],
+      transfers: [],
       currentMonth: "2027-01",
       untilMonth: "2027-01",
     });
@@ -171,11 +201,67 @@ describe("buildCashflow", () => {
     expect(payingFunds({ fundId: "caixinha-apagada", fundIds: ["outra-apagada"] }, all)).toEqual(all);
   });
 
+  it("keeps a contribution that was made in its month and moves an overdue planned one to the current month", () => {
+    const months = buildCashflow({
+      funds: [beto],
+      entries: [
+        contribution("beto", "2026-11-05", 1000),
+        contribution("beto", "2026-11-20", 300, false),
+        contribution("beto", "2027-02-05", 500, false),
+      ],
+      payments: [],
+      transfers: [],
+      currentMonth: "2027-01",
+      untilMonth: "2027-02",
+    });
+
+    expect(months.map((month) => month.contributions)).toEqual([1000, 0, 300, 500]);
+    expect(months.map((month) => month.plannedContributions)).toEqual([0, 0, 300, 500]);
+    expect(months.at(-1)?.closing).toBe(1800);
+  });
+
+  it("places an entry in its own month unless it is a planned contribution that is overdue", () => {
+    expect(entryMonth(contribution("beto", "2026-11-20", 300, false), "2027-01")).toBe("2027-01");
+    expect(entryMonth(contribution("beto", "2026-11-20", 300), "2027-01")).toBe("2026-11");
+    expect(entryMonth(contribution("beto", "2027-03-01", 300, false), "2027-01")).toBe("2027-03");
+    expect(entryMonth({ ...interest("beto", "2026-11-30", 5), done: false }, "2027-01")).toBe("2026-11");
+  });
+
+  it("reads records without the mark as made when they were recorded for a day that had come", () => {
+    const createdAt = "2026-12-25T18:00:00.000Z";
+
+    expect(contributionDone({ done: null, date: "2026-12-05", createdAt })).toBe(true);
+    expect(contributionDone({ done: null, date: "2026-12-25", createdAt })).toBe(true);
+    expect(contributionDone({ done: null, date: "2027-01-05", createdAt })).toBe(false);
+    expect(contributionDone({ done: false, date: "2026-12-05", createdAt })).toBe(false);
+    expect(contributionDone({ done: true, date: "2027-01-05", createdAt })).toBe(true);
+  });
+
+  it("moves a transfer between funds without changing the total", () => {
+    const months = buildCashflow({
+      funds: [ana, beto],
+      entries: [contribution("ana", "2026-12-01", 1000)],
+      payments: [],
+      transfers: [transfer("ana", "beto", "2027-01-10", 400.5), transfer("beto", "caixinha-apagada", "2027-02-01", 50)],
+      currentMonth: "2027-01",
+      untilMonth: "2027-02",
+    });
+    const [, january, february] = months;
+
+    expect(january.funds.map((fund) => fund.transfers)).toEqual([-400.5, 400.5]);
+    expect(january.transfers).toBe(0);
+    expect(january.funds.map((fund) => fund.closing)).toEqual([609.5, 400.5]);
+    expect(january.closing).toBe(1010);
+    expect(february.funds[0].projectedInterest).toBe(6.1);
+    expect(february.funds[1]).toMatchObject({ transfers: -50, closing: 350.5 });
+  });
+
   it("ignores entries of a fund that no longer exists", () => {
     const [month] = buildCashflow({
       funds: [beto],
       entries: [contribution("caixinha-apagada", "2027-01-05", 999)],
       payments: [],
+      transfers: [],
       currentMonth: "2027-01",
       untilMonth: "2027-01",
     });
@@ -192,22 +278,36 @@ describe("balancesOn", () => {
       interest("ana", "2026-12-20", 10),
       contribution("ana", "2027-01-05", 400),
       contribution("beto", "2026-12-10", 600),
+      contribution("beto", "2026-12-12", 250, false),
     ],
     payments: [
       payment("", "2026-12-15", 300, true),
       payment("ana", "2026-12-18", 700),
       payment("beto", "2027-02-01", 5000, true),
     ],
+    transfers: [transfer("ana", "beto", "2026-12-22", 100), transfer("beto", "ana", "2027-01-03", 50)],
   };
 
-  it("counts entries dated up to the day and only the payments already paid", () => {
+  it("counts what is dated up to the day: contributions made, interest, transfers and paid payments", () => {
     const balances = balancesOn(ledger, "2026-12-25");
 
-    expect(balances.get("ana")).toEqual({ contributions: 1000, interest: 10, outflows: 150, balance: 860 });
-    expect(balances.get("beto")).toEqual({ contributions: 600, interest: 0, outflows: 150, balance: 450 });
+    expect(balances.get("ana")).toEqual({
+      contributions: 1000,
+      interest: 10,
+      transfers: -100,
+      outflows: 150,
+      balance: 760,
+    });
+    expect(balances.get("beto")).toEqual({
+      contributions: 600,
+      interest: 0,
+      transfers: 100,
+      outflows: 150,
+      balance: 550,
+    });
   });
 
   it("includes the day itself", () => {
-    expect(balancesOn(ledger, "2027-01-05").get("ana")?.balance).toBe(1260);
+    expect(balancesOn(ledger, "2027-01-05").get("ana")?.balance).toBe(1210);
   });
 });
