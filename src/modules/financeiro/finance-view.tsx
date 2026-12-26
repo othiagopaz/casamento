@@ -1,0 +1,404 @@
+"use client";
+
+import { ChevronDown, CircleAlert, Pencil, Plus } from "lucide-react";
+import { useState } from "react";
+
+import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader, Stat } from "@/components/ui";
+import { cn, formatDate, formatDecimalInput, formatMoney, formatMonth, plural } from "@/lib/format";
+import { useDocActions } from "@/lib/use-doc-actions";
+
+import { type Flow, balancesOn, buildCashflow, monthOf, paymentMonth } from "./cashflow";
+import {
+  type EntryDoc,
+  type FundDoc,
+  FundDialog,
+  type PaymentDoc,
+  RecordDialog,
+  type RecordEditing,
+  type RecordKind,
+  kindLabels,
+} from "./finance-dialogs";
+import { Segmented } from "./segmented";
+
+type Tab = "meses" | "lancamentos";
+
+type LedgerRecord = {
+  id: string;
+  date: string;
+  month: string;
+  createdAt: string;
+  kind: RecordKind;
+  label: string;
+  overdue: boolean;
+  title: string;
+  fund: string;
+  amount: number;
+  edit: RecordEditing;
+};
+
+const ROW =
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 lg:grid-cols-[minmax(11rem,1.5fr)_repeat(4,minmax(0,1fr))]";
+
+export function FinanceView({
+  funds,
+  entries,
+  payments,
+  today,
+  untilMonth,
+  partners,
+}: {
+  funds: FundDoc[];
+  entries: EntryDoc[];
+  payments: PaymentDoc[];
+  today: string;
+  untilMonth: string;
+  partners: [string, string];
+}) {
+  const actions = useDocActions();
+  const currentMonth = monthOf(today);
+  const [tab, setTab] = useState<Tab>("meses");
+  const [openMonth, setOpenMonth] = useState<string | null>(currentMonth);
+  const [record, setRecord] = useState<RecordEditing>(null);
+  const [fundEditing, setFundEditing] = useState<FundDoc | "new" | null>(null);
+
+  if (funds.length === 0) {
+    const [first, second] = partners;
+    return (
+      <>
+        <PageHeader
+          title="Financeiro"
+          description="Acompanhe quanto vocês já guardaram e como o caixa fica em cada mês até o casamento."
+        />
+        <EmptyState title="Comece pelas caixinhas">
+          <p className="mx-auto max-w-prose">
+            Cada caixinha guarda os aportes de uma pessoa e pode render juros. Depois é só lançar os aportes e
+            as saídas previstas de cada mês.
+          </p>
+          <Button
+            variant="primary"
+            className="mt-4"
+            disabled={actions.pending}
+            onClick={() =>
+              actions.create("funds", { name: first, owner: first, order: 1 }, () =>
+                actions.create("funds", { name: second, owner: second, order: 2 }),
+              )
+            }
+          >
+            <Plus className="size-4" />
+            Criar caixinhas: {first} e {second}
+          </Button>
+          <div className="mt-3">
+            <ErrorNote error={actions.error} />
+          </div>
+        </EmptyState>
+      </>
+    );
+  }
+
+  const ledger = { funds, entries, payments };
+  const months = buildCashflow({ ...ledger, currentMonth, untilMonth });
+  const balances = balancesOn(ledger, today);
+  const inHand = [...balances.values()].reduce((sum, fund) => sum + fund.balance, 0);
+  const unpaid = payments.filter((payment) => !payment.paid);
+  const overdue = unpaid.filter((payment) => payment.dueDate < today);
+  const lastMonth = months.at(-1);
+  const firstShortfall = months.find((month) => month.month >= currentMonth && month.closing < 0);
+  const fundNames = new Map(funds.map((fund) => [fund.id, fund.name]));
+
+  const records: LedgerRecord[] = [
+    ...entries.map((entry) => ({
+      id: entry.id,
+      date: entry.date,
+      month: monthOf(entry.date),
+      createdAt: entry.createdAt,
+      kind: entry.kind,
+      label: kindLabels[entry.kind],
+      overdue: false,
+      title: entry.note || kindLabels[entry.kind],
+      fund: fundNames.get(entry.fundId) ?? "Caixinha excluída",
+      amount: entry.amount,
+      edit: { mode: "entry", doc: entry } as const,
+    })),
+    ...payments.map((payment) => ({
+      id: payment.id,
+      date: payment.dueDate,
+      month: paymentMonth(payment, currentMonth),
+      createdAt: payment.createdAt,
+      kind: "payment" as const,
+      label: payment.paid ? "Saída paga" : payment.dueDate < today ? "Saída em atraso" : "Saída prevista",
+      overdue: !payment.paid && payment.dueDate < today,
+      title: payment.description,
+      fund: fundNames.get(payment.fundId) ?? "Dividida",
+      amount: payment.amount,
+      edit: { mode: "payment", doc: payment } as const,
+    })),
+  ].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+
+  const editingFund = fundEditing !== null && fundEditing !== "new" ? fundEditing : null;
+
+  return (
+    <>
+      <PageHeader
+        title="Financeiro"
+        description="Quanto há em cada caixinha e como o caixa fica mês a mês com os aportes, os juros e as saídas previstas."
+      >
+        <Button variant="primary" onClick={() => setRecord({ mode: "new", kind: "contribution" })}>
+          <Plus className="size-4" />
+          Lançar
+        </Button>
+      </PageHeader>
+
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <Card className="divide-y divide-line overflow-hidden">
+          <div className="px-4 py-3">
+            <p className="text-xs font-medium tracking-wide text-muted uppercase">Em caixa hoje</p>
+            <p className={cn("mt-1 font-display text-3xl tabular-nums", inHand < 0 && "text-danger")}>
+              {formatMoney(inHand)}
+            </p>
+          </div>
+          {funds.map((fund) => {
+            const balance = balances.get(fund.id);
+            return (
+              <button
+                key={fund.id}
+                type="button"
+                onClick={() => setFundEditing(fund)}
+                aria-label={`Editar caixinha ${fund.name}`}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{fund.name}</span>
+                  <span className="block text-xs text-muted">
+                    {fund.owner && fund.owner !== fund.name ? `${fund.owner} · ` : ""}
+                    {fund.monthlyRate > 0
+                      ? `Rende ${formatDecimalInput(fund.monthlyRate)}% ao mês`
+                      : "Sem juros previstos"}
+                    {balance && balance.interest > 0 ? ` · ${formatMoney(balance.interest)} de juros até hoje` : ""}
+                  </span>
+                </span>
+                <span
+                  className={cn("shrink-0 font-medium tabular-nums", (balance?.balance ?? 0) < 0 && "text-danger")}
+                >
+                  {formatMoney(balance?.balance ?? 0)}
+                </span>
+                <Pencil className="size-4 shrink-0 text-muted" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setFundEditing("new")}
+            className="flex h-10 w-full items-center gap-1.5 px-4 text-left text-sm text-muted hover:bg-paper hover:text-ink"
+          >
+            <Plus className="size-4" />
+            Nova caixinha
+          </button>
+        </Card>
+
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+          <Stat
+            label="Ainda a pagar"
+            value={
+              <span className="text-lg sm:text-2xl">
+                {formatMoney(unpaid.reduce((sum, payment) => sum + payment.amount, 0))}
+              </span>
+            }
+            detail={
+              unpaid.length === 0
+                ? "Nenhuma saída prevista"
+                : overdue.length > 0
+                  ? `${plural(unpaid.length, "saída", "saídas")}, ${overdue.length} em atraso`
+                  : plural(unpaid.length, "saída prevista", "saídas previstas")
+            }
+          />
+          {lastMonth ? (
+            <Stat
+              label="Sobra no fim"
+              value={
+                <span className={cn("text-lg sm:text-2xl", lastMonth.closing < 0 && "text-danger")}>
+                  {formatMoney(lastMonth.closing)}
+                </span>
+              }
+              detail={`Previsão para ${formatMonth(lastMonth.month).toLowerCase()}`}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      {firstShortfall ? (
+        <p className="mt-3 flex items-start gap-2 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          <span>
+            Em {formatMonth(firstShortfall.month).toLowerCase()} o caixa não cobre as saídas: faltam{" "}
+            <strong className="font-medium">{formatMoney(-firstShortfall.closing)}</strong>.
+          </span>
+        </p>
+      ) : null}
+
+      <Segmented
+        label="Visão"
+        value={tab}
+        onChange={setTab}
+        options={[
+          ["meses", "Mês a mês"],
+          ["lancamentos", `Lançamentos (${records.length})`],
+        ]}
+        className="mt-6 mb-4"
+      />
+
+      {tab === "meses" ? (
+        <>
+          <Card className="divide-y divide-line overflow-hidden">
+            <div
+              className={cn(
+                ROW,
+                "hidden px-4 py-2 text-right text-xs font-medium tracking-wide text-muted uppercase lg:grid",
+              )}
+            >
+              <span className="text-left">Mês</span>
+              <span>Aportes</span>
+              <span>Juros</span>
+              <span>Saídas</span>
+              <span>Saldo no fim</span>
+            </div>
+            {months.map((month) => {
+              const open = openMonth === month.month;
+              const monthRecords = open ? records.filter((item) => item.month === month.month) : [];
+              return (
+                <div key={month.month}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpenMonth(open ? null : month.month)}
+                    className={cn(ROW, "w-full px-4 py-3 text-left hover:bg-paper")}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ChevronDown
+                        className={cn("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")}
+                      />
+                      <span className="truncate font-medium">{formatMonth(month.month)}</span>
+                      {month.month === currentMonth ? <Badge tone="accent">atual</Badge> : null}
+                    </span>
+                    <FlowCells flow={month} strong />
+                  </button>
+                  {open ? (
+                    <div className="border-t border-line bg-paper/60 px-4 py-3">
+                      {funds.length > 1
+                        ? month.funds.map((fundFlow) => (
+                            <div key={fundFlow.fundId} className={cn(ROW, "py-1.5 text-sm")}>
+                              <span className="truncate pl-6 text-muted">{fundNames.get(fundFlow.fundId)}</span>
+                              <FlowCells flow={fundFlow} />
+                            </div>
+                          ))
+                        : null}
+                      {monthRecords.length > 0 ? (
+                        <Card className="mt-2 divide-y divide-line overflow-hidden">
+                          {monthRecords.map((item) => (
+                            <RecordRow key={item.id} record={item} onOpen={() => setRecord(item.edit)} />
+                          ))}
+                        </Card>
+                      ) : (
+                        <p className="mt-1 pl-6 text-sm text-muted">Nenhum lançamento neste mês.</p>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </Card>
+          <p className="mt-2 text-xs text-muted">
+            Toque num mês para ver cada caixinha e os lançamentos. Juros marcados como previstos são calculados
+            pela taxa da caixinha sobre o saldo do começo do mês. Saída em atraso e ainda não paga conta no mês
+            atual.
+          </p>
+        </>
+      ) : records.length === 0 ? (
+        <EmptyState title="Nenhum lançamento ainda">
+          Toque em “Lançar” para registrar um aporte, os juros do mês ou uma saída, paga ou prevista.
+        </EmptyState>
+      ) : (
+        <Card className="divide-y divide-line overflow-hidden">
+          {records.map((item) => (
+            <RecordRow key={item.id} record={item} onOpen={() => setRecord(item.edit)} />
+          ))}
+        </Card>
+      )}
+
+      <RecordDialog
+        key={record === null ? "record-closed" : record.mode === "new" ? "record-new" : record.doc.id}
+        editing={record}
+        funds={funds}
+        today={today}
+        onClose={() => setRecord(null)}
+      />
+      <FundDialog
+        key={fundEditing === null ? "fund-closed" : fundEditing === "new" ? "fund-new" : fundEditing.id}
+        editing={fundEditing}
+        owners={partners}
+        nextOrder={Math.max(0, ...funds.map((fund) => fund.order)) + 1}
+        inUse={
+          editingFund !== null &&
+          (entries.some((entry) => entry.fundId === editingFund.id) ||
+            payments.some((payment) => payment.fundId === editingFund.id))
+        }
+        onClose={() => setFundEditing(null)}
+      />
+    </>
+  );
+}
+
+function flowSummary(flow: Flow): string {
+  const parts: string[] = [];
+  if (flow.contributions) parts.push(`+${formatMoney(flow.contributions)} em aportes`);
+  if (flow.interest) {
+    parts.push(`+${formatMoney(flow.interest)} de juros${flow.projectedInterest ? " (previstos)" : ""}`);
+  }
+  if (flow.outflows) parts.push(`−${formatMoney(flow.outflows)} em saídas`);
+  return parts.join(" · ") || "Sem movimento";
+}
+
+function FlowCells({ flow, strong = false }: { flow: Flow; strong?: boolean }) {
+  return (
+    <>
+      <span className="hidden text-right tabular-nums lg:block">
+        {flow.contributions ? formatMoney(flow.contributions) : "—"}
+      </span>
+      <span className="hidden text-right tabular-nums lg:block">
+        {flow.interest ? formatMoney(flow.interest) : "—"}
+        {flow.projectedInterest ? <span className="block text-xs text-muted">previstos</span> : null}
+      </span>
+      <span className="hidden text-right tabular-nums lg:block">
+        {flow.outflows ? `−${formatMoney(flow.outflows)}` : "—"}
+      </span>
+      <span className={cn("text-right tabular-nums", strong && "font-medium", flow.closing < 0 && "text-danger")}>
+        {formatMoney(flow.closing)}
+      </span>
+      <span className="col-span-2 pl-6 text-xs text-muted lg:hidden">{flowSummary(flow)}</span>
+    </>
+  );
+}
+
+function RecordRow({ record, onOpen }: { record: LedgerRecord; onOpen: () => void }) {
+  const details = [formatDate(record.date, "short"), record.fund];
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-3 bg-surface px-4 py-3 text-left hover:bg-paper"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{record.title}</span>
+        <span className="block text-xs text-muted">
+          {record.title === record.label ? null : (
+            <span className={cn(record.overdue && "font-medium text-danger")}>{record.label} · </span>
+          )}
+          {details.join(" · ")}
+        </span>
+      </span>
+      <span className="shrink-0 tabular-nums">
+        {record.kind === "payment" ? "−" : "+"}
+        {formatMoney(record.amount)}
+      </span>
+    </button>
+  );
+}

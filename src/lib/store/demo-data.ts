@@ -112,4 +112,28 @@ export const demoData: DemoData = {
     { label: "Padrinhos", count: 12 },
     { label: "Pais", count: 4 },
   ],
+  funds: [
+    { id: "demo-caixinha-ana", name: "Reserva da Ana", owner: "Ana", monthlyRate: 0.9, order: 1 },
+    { id: "demo-caixinha-beto", name: "Reserva do Beto", owner: "Beto", monthlyRate: 0.8, order: 2 },
+  ],
+  fundEntries: [
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2026-10-05", amount: 8000, note: "Reserva inicial" },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2026-10-05", amount: 6000, note: "Reserva inicial" },
+    { fundId: "demo-caixinha-ana", kind: "interest", date: "2026-10-30", amount: 61.2 },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2026-11-05", amount: 2000 },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2026-11-05", amount: 2500 },
+    { fundId: "demo-caixinha-ana", kind: "interest", date: "2026-11-30", amount: 88.4 },
+    { fundId: "demo-caixinha-beto", kind: "interest", date: "2026-11-30", amount: 52.1 },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2026-12-05", amount: 2000 },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2026-12-05", amount: 2500 },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-01-05", amount: 2000 },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-01-05", amount: 2500 },
+    { fundId: "demo-caixinha-ana", kind: "contribution", date: "2027-02-05", amount: 2000 },
+    { fundId: "demo-caixinha-beto", kind: "contribution", date: "2027-02-05", amount: 2500 },
+  ],
+  payments: [
+    { description: "Espaço Jardim — sinal", amount: 6000, dueDate: "2026-12-10", paid: true },
+    { description: "Doceria Modelo", amount: 1350, dueDate: "2027-02-20", fundId: "demo-caixinha-beto" },
+    { description: "Espaço Jardim — parcela final", amount: 30500, dueDate: "2027-08-18" },
+  ],
 };

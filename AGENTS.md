@@ -114,7 +114,7 @@ Use `src/modules/caixa-padrinhos/` + `src/app/(app)/caixa-padrinhos/` como model
 
 ## Planejado
 
-- **Financeiro**: pagamentos (valor, vencimento, pago ou não) ligados aos orçamentos com situação "fechado", e uma visão de fluxo de caixa por mês. Deve nascer como coleções novas (`payments`), sem alterar `quotes`.
+- **Financeiro ligado aos fornecedores**: a aba Financeiro (`src/modules/financeiro/`) já tem caixinhas (`funds`), aportes e juros (`fundEntries`) e saídas previstas (`payments`), com o caixa mês a mês calculado em `cashflow.ts`. O próximo passo é ligar cada saída a um orçamento com situação "fechado": acrescente em `payments` um `quoteId` (com `.default("")`), sem alterar `quotes`. Uma saída com `paid: true` já saiu do caixa; sem isso ela é previsão e, se a data passou, pesa no mês atual.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

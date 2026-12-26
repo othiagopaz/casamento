@@ -1,4 +1,4 @@
-import { Gift, House, type LucideIcon, Music, Sparkles, Users, Wallet } from "lucide-react";
+import { Gift, House, type LucideIcon, Music, PiggyBank, Sparkles, Users, Wallet } from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -21,6 +21,12 @@ export const navItems: NavItem[] = [
     label: "Orçamentos",
     description: "Compare fornecedores e marque o escolhido",
     icon: Wallet,
+  },
+  {
+    href: "/financeiro",
+    label: "Financeiro",
+    description: "Caixinhas, aportes e o caixa de cada mês",
+    icon: PiggyBank,
   },
   { href: "/musicas", label: "Músicas", description: "A trilha de cada momento", icon: Music },
   {
