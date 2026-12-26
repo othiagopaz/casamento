@@ -8,7 +8,9 @@ import { cn, formatDate, formatDecimalInput, formatMoney, formatMonth, plural } 
 import { useDocActions } from "@/lib/use-doc-actions";
 
 import {
+  END_OF_TIME,
   type Flow,
+  asIfAllDone,
   balancesOn,
   buildCashflow,
   recordDone,
@@ -34,6 +36,9 @@ import { Segmented } from "./segmented";
 import { buildSettlement } from "./settlement";
 
 type Tab = "meses" | "lancamentos";
+
+/** What the cards at the top show: where things stand today, or how they end if every plan comes true. */
+type Scenario = "today" | "done";
 
 type LedgerRecord = {
   id: string;
@@ -76,6 +81,7 @@ export function FinanceView({
   const actions = useDocActions();
   const currentMonth = monthOf(today);
   const [tab, setTab] = useState<Tab>("meses");
+  const [scenario, setScenario] = useState<Scenario>("today");
   const [openMonth, setOpenMonth] = useState<string | null>(currentMonth);
   const [record, setRecord] = useState<RecordEditing>(null);
   const [fundEditing, setFundEditing] = useState<FundDoc | "new" | null>(null);
@@ -119,12 +125,11 @@ export function FinanceView({
   const ledger = { funds, entries: datedEntries, payments, transfers: datedTransfers };
   const planned = datedEntries.filter((entry) => entry.kind === "contribution" && !entry.done);
   const plannedLate = planned.filter((entry) => entry.date < today);
+  const allDone = scenario === "done";
   const settlement = buildSettlement({
     funds,
-    entries: datedEntries,
-    payments,
-    transfers: datedTransfers,
-    date: today,
+    ...(allDone ? asIfAllDone(ledger) : ledger),
+    date: allDone ? END_OF_TIME : today,
     sharedOwner: JOINT_OWNER,
   });
   const settlementMoved = settlement?.people.some(
@@ -138,6 +143,8 @@ export function FinanceView({
   const unpaid = payments.filter((payment) => !payment.paid);
   const overdue = unpaid.filter((payment) => payment.dueDate < today);
   const lastMonth = months.at(-1);
+  const finalBalances = new Map(lastMonth?.funds.map((fund) => [fund.fundId, fund.closing]));
+  const shownTotal = allDone ? (lastMonth?.closing ?? 0) : inHand;
   const firstShortfall = months.find((month) => month.month >= currentMonth && month.closing < 0);
   const fundNames = new Map(funds.map((fund) => [fund.id, fund.name]));
 
@@ -234,14 +241,32 @@ export function FinanceView({
         </Button>
       </PageHeader>
 
+      <Segmented
+        label="Cenário"
+        value={scenario}
+        onChange={setScenario}
+        options={[
+          ["today", "Hoje"],
+          ["done", "Tudo realizado"],
+        ]}
+        className="mb-3"
+      />
+
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <Card className="divide-y divide-line overflow-hidden">
           <div className="px-4 py-3">
-            <p className="text-xs font-medium tracking-wide text-muted uppercase">Em caixa hoje</p>
-            <p className={cn("mt-1 font-display text-3xl tabular-nums", inHand < 0 && "text-danger")}>
-              {formatMoney(inHand)}
+            <p className="text-xs font-medium tracking-wide text-muted uppercase">
+              {allDone ? "Em caixa com tudo realizado" : "Em caixa hoje"}
             </p>
-            {planned.length > 0 ? (
+            <p className={cn("mt-1 font-display text-3xl tabular-nums", shownTotal < 0 && "text-danger")}>
+              {formatMoney(shownTotal)}
+            </p>
+            {allDone ? (
+              <p className="mt-1 text-xs text-muted">
+                Como fica{lastMonth ? ` em ${formatMonth(lastMonth.month).toLowerCase()}` : ""} se todos os
+                aportes, transferências e saídas lançados acontecerem, já com os juros previstos.
+              </p>
+            ) : planned.length > 0 ? (
               <p className="mt-1 text-xs text-muted">
                 Mais {formatMoney(planned.reduce((sum, entry) => sum + entry.amount, 0))} em{" "}
                 {plural(planned.length, "aporte previsto", "aportes previstos")}
@@ -253,6 +278,7 @@ export function FinanceView({
           </div>
           {funds.map((fund) => {
             const balance = balances.get(fund.id);
+            const shown = allDone ? (finalBalances.get(fund.id) ?? 0) : (balance?.balance ?? 0);
             return (
               <button
                 key={fund.id}
@@ -268,13 +294,13 @@ export function FinanceView({
                     {fund.monthlyRate > 0
                       ? `Rende ${formatDecimalInput(fund.monthlyRate)}% ao mês`
                       : "Sem juros previstos"}
-                    {balance && balance.interest > 0 ? ` · ${formatMoney(balance.interest)} de juros até hoje` : ""}
+                    {!allDone && balance && balance.interest > 0
+                      ? ` · ${formatMoney(balance.interest)} de juros até hoje`
+                      : ""}
                   </span>
                 </span>
-                <span
-                  className={cn("shrink-0 font-medium tabular-nums", (balance?.balance ?? 0) < 0 && "text-danger")}
-                >
-                  {formatMoney(balance?.balance ?? 0)}
+                <span className={cn("shrink-0 font-medium tabular-nums", shown < 0 && "text-danger")}>
+                  {formatMoney(shown)}
                 </span>
                 <Pencil className="size-4 shrink-0 text-muted" />
               </button>
@@ -332,21 +358,25 @@ export function FinanceView({
 
       {settlement && settlementMoved ? (
         <Card className="mt-3 px-4 py-3">
-          <p className="text-xs font-medium tracking-wide text-muted uppercase">O que cada um já pagou e aportou</p>
+          <p className="text-xs font-medium tracking-wide text-muted uppercase">
+            {allDone ? "O que cada um paga e aporta, com tudo realizado" : "O que cada um já pagou e aportou"}
+          </p>
           <div className="mt-2 grid grid-cols-2 gap-3">
             {settlement.people.map((person) => (
               <div key={person.owner} className="min-w-0">
                 <p className="truncate text-sm font-medium">{person.owner}</p>
-                <p className="mt-1.5 text-xs text-muted">Pagou</p>
+                <p className="mt-1.5 text-xs text-muted">{allDone ? "Paga" : "Pagou"}</p>
                 <p className="font-display text-xl tabular-nums sm:text-2xl">{formatMoney(person.total)}</p>
                 {person.sent || person.received ? (
                   <p className="text-xs text-muted">
                     {formatMoney(person.paid)} em saídas
-                    {person.sent ? ` + ${formatMoney(person.sent)} que repassou` : ""}
-                    {person.received ? ` − ${formatMoney(person.received)} que recebeu` : ""}
+                    {person.sent ? ` + ${formatMoney(person.sent)} que ${allDone ? "repassa" : "repassou"}` : ""}
+                    {person.received
+                      ? ` − ${formatMoney(person.received)} que ${allDone ? "recebe" : "recebeu"}`
+                      : ""}
                   </p>
                 ) : null}
-                <p className="mt-2 text-xs text-muted">Aportou</p>
+                <p className="mt-2 text-xs text-muted">{allDone ? "Aporta" : "Aportou"}</p>
                 <p className="tabular-nums">{formatMoney(person.contributed)}</p>
               </div>
             ))}
@@ -354,13 +384,16 @@ export function FinanceView({
           <p className="mt-3 border-t border-line pt-3 text-sm">
             {settlement.owes ? (
               <>
-                Para ficar meio a meio, <strong className="font-medium">{settlement.owes.from}</strong> passa{" "}
+                {allDone ? "Mesmo com tudo realizado, para" : "Para"} ficar meio a meio,{" "}
+                <strong className="font-medium">{settlement.owes.from}</strong> {allDone ? "ainda passa" : "passa"}{" "}
                 <strong className="font-medium">{formatMoney(settlement.owes.amount)}</strong> para{" "}
                 <strong className="font-medium">{settlement.owes.to}</strong>.
                 {settlement.owes.planned > 0
                   ? ` ${formatMoney(settlement.owes.planned)} já estão em transferências previstas.`
                   : ""}
               </>
+            ) : allDone ? (
+              "Com tudo realizado, vocês ficam quites: cada um paga a mesma parte."
             ) : (
               "Vocês estão quites: cada um pagou a mesma parte."
             )}
@@ -377,7 +410,7 @@ export function FinanceView({
                     amount: stillOwed,
                     fromFundId: fundOf(settlement.owes.from),
                     toFundId: fundOf(settlement.owes.to),
-                    note: "Acerto do que já foi pago",
+                    note: allDone ? "Acerto do que falta" : "Acerto do que já foi pago",
                   },
                 })
               }
@@ -387,8 +420,9 @@ export function FinanceView({
             </Button>
           ) : null}
           <p className="mt-2 text-xs text-muted">
-            O acerto conta as saídas já pagas pelas caixinhas de cada um e as transferências já feitas entre
-            vocês. Os aportes feitos aparecem só para acompanhar.
+            {allDone
+              ? "Conta todas as saídas, transferências e aportes lançados, feitos ou previstos. Os aportes aparecem só para acompanhar."
+              : "O acerto conta as saídas já pagas pelas caixinhas de cada um e as transferências já feitas entre vocês. Os aportes feitos aparecem só para acompanhar."}
           </p>
         </Card>
       ) : null}
