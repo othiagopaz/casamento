@@ -3,6 +3,7 @@ import { z } from "zod";
 export const makeupProductSchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1, "Informe o produto").max(80),
+  availability: z.enum(["unknown", "have", "not-have"]).default("unknown"),
 });
 
 export type MakeupProduct = z.infer<typeof makeupProductSchema>;
@@ -20,6 +21,7 @@ export const makeupLookSchema = z.object({
   title: z.string().trim().max(80).default(""),
   picks: z.record(z.string(), z.string().trim().max(80)).default({}),
   rating: z.number().int().min(0).max(5).default(0),
+  result: z.enum(["unrated", "approved", "rejected"]).default("unrated"),
   notes: z.string().trim().max(1000).default(""),
 });
 

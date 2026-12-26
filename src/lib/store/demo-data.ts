@@ -71,17 +71,27 @@ export const demoData: DemoData = {
     { name: "Saída dos noivos", order: 3 },
   ],
   makeupSteps: [
-    { id: "demo-hidratante", name: "Hidratante", order: 1, products: [{ id: "demo-p1", name: "Marca A" }] },
+    {
+      id: "demo-hidratante",
+      name: "Hidratante",
+      order: 1,
+      products: [{ id: "demo-p1", name: "Marca A", availability: "have" }],
+    },
     {
       id: "demo-base",
       name: "Base",
       order: 2,
       products: [
-        { id: "demo-p2", name: "Marca B" },
-        { id: "demo-p3", name: "Marca C" },
+        { id: "demo-p2", name: "Marca B", availability: "have" },
+        { id: "demo-p3", name: "Marca C", availability: "not-have" },
       ],
     },
-    { id: "demo-blush", name: "Blush", order: 3, products: [{ id: "demo-p4", name: "Marca D" }] },
+    {
+      id: "demo-blush",
+      name: "Blush",
+      order: 3,
+      products: [{ id: "demo-p4", name: "Marca D", availability: "have" }],
+    },
   ],
   makeupLooks: [
     {
@@ -89,6 +99,7 @@ export const demoData: DemoData = {
       title: "Teste 1",
       picks: { "demo-hidratante": "Marca A", "demo-base": "Marca B", "demo-blush": "Marca D" },
       rating: 4,
+      result: "approved",
       notes: "A base ficou ótima, o blush sumiu rápido.",
     },
   ],
