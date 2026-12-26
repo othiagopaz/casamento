@@ -4,11 +4,12 @@ import {
   addMonths,
   balancesOn,
   buildCashflow,
-  contributionDone,
+  recordDone,
   entryMonth,
   payingFunds,
   paymentMonth,
   shiftDateByMonths,
+  transferMonth,
 } from "./cashflow";
 
 const ana = { id: "ana", monthlyRate: 1 };
@@ -18,11 +19,12 @@ const contribution = (fundId: string, date: string, amount: number, done = true)
   ({ fundId, kind: "contribution", date, amount, done }) as const;
 const interest = (fundId: string, date: string, amount: number) =>
   ({ fundId, kind: "interest", date, amount, done: true }) as const;
-const transfer = (fromFundId: string, toFundId: string, date: string, amount: number) => ({
+const transfer = (fromFundId: string, toFundId: string, date: string, amount: number, done = true) => ({
   fromFundId,
   toFundId,
   date,
   amount,
+  done,
 });
 const payment = (fundId: string, dueDate: string, amount: number, paid = false) => ({
   fundId,
@@ -230,11 +232,11 @@ describe("buildCashflow", () => {
   it("reads records without the mark as made when they were recorded for a day that had come", () => {
     const createdAt = "2026-12-25T18:00:00.000Z";
 
-    expect(contributionDone({ done: null, date: "2026-12-05", createdAt })).toBe(true);
-    expect(contributionDone({ done: null, date: "2026-12-25", createdAt })).toBe(true);
-    expect(contributionDone({ done: null, date: "2027-01-05", createdAt })).toBe(false);
-    expect(contributionDone({ done: false, date: "2026-12-05", createdAt })).toBe(false);
-    expect(contributionDone({ done: true, date: "2027-01-05", createdAt })).toBe(true);
+    expect(recordDone({ done: null, date: "2026-12-05", createdAt })).toBe(true);
+    expect(recordDone({ done: null, date: "2026-12-25", createdAt })).toBe(true);
+    expect(recordDone({ done: null, date: "2027-01-05", createdAt })).toBe(false);
+    expect(recordDone({ done: false, date: "2026-12-05", createdAt })).toBe(false);
+    expect(recordDone({ done: true, date: "2027-01-05", createdAt })).toBe(true);
   });
 
   it("moves a transfer between funds without changing the total", () => {
@@ -254,6 +256,23 @@ describe("buildCashflow", () => {
     expect(january.closing).toBe(1010);
     expect(february.funds[0].projectedInterest).toBe(6.1);
     expect(february.funds[1]).toMatchObject({ transfers: -50, closing: 350.5 });
+  });
+
+  it("keeps a planned transfer in the projection and moves an overdue one to the current month", () => {
+    const months = buildCashflow({
+      funds: [ana, beto],
+      entries: [contribution("ana", "2026-11-01", 1000)],
+      payments: [],
+      transfers: [transfer("ana", "beto", "2026-11-20", 300, false), transfer("ana", "beto", "2027-02-10", 100, false)],
+      currentMonth: "2027-01",
+      untilMonth: "2027-02",
+    });
+
+    expect(months.map((month) => month.funds[1].transfers)).toEqual([0, 0, 300, 100]);
+    expect(months.map((month) => month.funds[1].plannedTransfers)).toEqual([0, 0, 300, 100]);
+    expect(months.map((month) => month.funds[0].plannedTransfers)).toEqual([0, 0, -300, -100]);
+    expect(months.at(-1)?.funds[1].closing).toBe(400);
+    expect(transferMonth(transfer("ana", "beto", "2026-11-20", 300), "2027-01")).toBe("2026-11");
   });
 
   it("ignores entries of a fund that no longer exists", () => {
@@ -285,10 +304,14 @@ describe("balancesOn", () => {
       payment("ana", "2026-12-18", 700),
       payment("beto", "2027-02-01", 5000, true),
     ],
-    transfers: [transfer("ana", "beto", "2026-12-22", 100), transfer("beto", "ana", "2027-01-03", 50)],
+    transfers: [
+      transfer("ana", "beto", "2026-12-22", 100),
+      transfer("beto", "ana", "2027-01-03", 50),
+      transfer("beto", "ana", "2026-12-23", 70, false),
+    ],
   };
 
-  it("counts what is dated up to the day: contributions made, interest, transfers and paid payments", () => {
+  it("counts what is dated up to the day: contributions and transfers made, interest and paid payments", () => {
     const balances = balancesOn(ledger, "2026-12-25");
 
     expect(balances.get("ana")).toEqual({

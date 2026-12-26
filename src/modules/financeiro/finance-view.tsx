@@ -11,11 +11,12 @@ import {
   type Flow,
   balancesOn,
   buildCashflow,
-  contributionDone,
+  recordDone,
   entryMonth,
   monthOf,
   payingFunds,
   paymentMonth,
+  transferMonth,
 } from "./cashflow";
 import {
   type EntryDoc,
@@ -44,7 +45,7 @@ type LedgerRecord = {
   overdue: boolean;
   /** Still a plan: it has not moved the cash yet. */
   pending: boolean;
-  /** Set on a planned contribution whose day has come: marks it as made. */
+  /** Set on a planned contribution or transfer whose day has come: marks it as made. */
   settle: (() => void) | null;
   title: string;
   fund: string;
@@ -113,12 +114,22 @@ export function FinanceView({
     );
   }
 
-  const datedEntries = entries.map((entry) => ({ ...entry, done: contributionDone(entry) }));
-  const ledger = { funds, entries: datedEntries, payments, transfers };
+  const datedEntries = entries.map((entry) => ({ ...entry, done: recordDone(entry) }));
+  const datedTransfers = transfers.map((transfer) => ({ ...transfer, done: recordDone(transfer) }));
+  const ledger = { funds, entries: datedEntries, payments, transfers: datedTransfers };
   const planned = datedEntries.filter((entry) => entry.kind === "contribution" && !entry.done);
   const plannedLate = planned.filter((entry) => entry.date < today);
-  const settlement = buildSettlement({ funds, payments, transfers, date: today, sharedOwner: JOINT_OWNER });
-  const settlementMoved = settlement?.people.some((person) => person.paid || person.sent || person.received);
+  const settlement = buildSettlement({
+    funds,
+    entries: datedEntries,
+    payments,
+    transfers: datedTransfers,
+    date: today,
+    sharedOwner: JOINT_OWNER,
+  });
+  const settlementMoved = settlement?.people.some(
+    (person) => person.paid || person.sent || person.received || person.contributed,
+  );
   const stillOwed = settlement?.owes ? Math.max(0, settlement.owes.amount - settlement.owes.planned) : 0;
   const fundOf = (owner: string) => funds.find((fund) => fund.owner.trim() === owner)?.id ?? "";
   const months = buildCashflow({ ...ledger, currentMonth, untilMonth });
@@ -167,18 +178,25 @@ export function FinanceView({
         edit: { mode: "entry", doc: entry } as const,
       };
     }),
-    ...transfers.map((transfer) => {
-      const label = transfer.date > today ? "Transferência prevista" : kindLabels.transfer;
+    ...datedTransfers.map((transfer) => {
+      const waiting = !transfer.done;
+      const late = waiting && transfer.date < today;
+      const label = transfer.done
+        ? "Transferência feita"
+        : late
+          ? "Transferência em atraso"
+          : "Transferência prevista";
       return {
         id: transfer.id,
         date: transfer.date,
-        month: monthOf(transfer.date),
+        month: transferMonth(transfer, currentMonth),
         createdAt: transfer.createdAt,
         kind: "transfer" as const,
         label,
-        overdue: false,
-        pending: transfer.date > today,
-        settle: null,
+        overdue: late,
+        pending: waiting,
+        settle:
+          waiting && transfer.date <= today ? () => actions.update("transfers", transfer.id, { done: true }) : null,
         title: transfer.note || label,
         fund: `${fundNames.get(transfer.fromFundId) ?? "Caixinha excluída"} → ${fundNames.get(transfer.toFundId) ?? "Caixinha excluída"}`,
         amount: transfer.amount,
@@ -314,11 +332,12 @@ export function FinanceView({
 
       {settlement && settlementMoved ? (
         <Card className="mt-3 px-4 py-3">
-          <p className="text-xs font-medium tracking-wide text-muted uppercase">O que cada um já pagou</p>
+          <p className="text-xs font-medium tracking-wide text-muted uppercase">O que cada um já pagou e aportou</p>
           <div className="mt-2 grid grid-cols-2 gap-3">
             {settlement.people.map((person) => (
               <div key={person.owner} className="min-w-0">
-                <p className="truncate text-sm text-muted">{person.owner}</p>
+                <p className="truncate text-sm font-medium">{person.owner}</p>
+                <p className="mt-1.5 text-xs text-muted">Pagou</p>
                 <p className="font-display text-xl tabular-nums sm:text-2xl">{formatMoney(person.total)}</p>
                 {person.sent || person.received ? (
                   <p className="text-xs text-muted">
@@ -327,6 +346,8 @@ export function FinanceView({
                     {person.received ? ` − ${formatMoney(person.received)} que recebeu` : ""}
                   </p>
                 ) : null}
+                <p className="mt-2 text-xs text-muted">Aportou</p>
+                <p className="tabular-nums">{formatMoney(person.contributed)}</p>
               </div>
             ))}
           </div>
@@ -366,7 +387,8 @@ export function FinanceView({
             </Button>
           ) : null}
           <p className="mt-2 text-xs text-muted">
-            Conta as saídas já pagas pelas caixinhas de cada um e as transferências entre vocês até hoje.
+            O acerto conta as saídas já pagas pelas caixinhas de cada um e as transferências já feitas entre
+            vocês. Os aportes feitos aparecem só para acompanhar.
           </p>
         </Card>
       ) : null}
@@ -451,8 +473,8 @@ export function FinanceView({
           </Card>
           <p className="mt-2 text-xs text-muted">
             Toque num mês para ver cada caixinha e os lançamentos. Juros marcados como previstos são calculados
-            pela taxa da caixinha sobre o saldo do começo do mês. Aporte ou saída em atraso, ainda sem marcar
-            como feito ou pago, conta no mês atual.
+            pela taxa da caixinha sobre o saldo do começo do mês. Aporte, transferência ou saída em atraso, ainda
+            sem marcar como feito ou pago, conta no mês atual.
           </p>
         </>
       ) : records.length === 0 ? (
@@ -502,12 +524,14 @@ function flowSummary(flow: Flow): string {
   if (flow.interest) {
     parts.push(`+${formatMoney(flow.interest)} de juros${flow.projectedInterest ? " (previstos)" : ""}`);
   }
-  if (flow.transfers) parts.push(`${signed(flow.transfers)} de transferência`);
+  if (flow.transfers) parts.push(`${signed(flow.transfers)} de transferência${transferNote(flow)}`);
   if (flow.outflows) parts.push(`−${formatMoney(flow.outflows)} em saídas`);
   return parts.join(" · ") || "Sem movimento";
 }
 
 const signed = (value: number) => `${value < 0 ? "−" : "+"}${formatMoney(Math.abs(value))}`;
+
+const transferNote = (flow: Flow) => (flow.plannedTransfers ? " (prevista)" : "");
 
 function plannedNote(flow: Flow): string {
   if (!flow.plannedContributions) return "";
@@ -537,6 +561,7 @@ function FlowCells({ flow, strong = false }: { flow: Flow; strong?: boolean }) {
         {flow.transfers ? (
           <span className="hidden text-xs font-normal text-muted lg:block">
             {signed(flow.transfers)} de transferência
+            {transferNote(flow)}
           </span>
         ) : null}
       </span>

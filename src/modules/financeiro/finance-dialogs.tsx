@@ -8,7 +8,7 @@ import type { Doc } from "@/lib/collections";
 import { formatDecimalInput, parseDecimal } from "@/lib/format";
 import { useDocActions } from "@/lib/use-doc-actions";
 
-import { contributionDone, payingFunds, shiftDateByMonths } from "./cashflow";
+import { recordDone, payingFunds, shiftDateByMonths } from "./cashflow";
 import { SPLIT_BETWEEN_FUNDS } from "./schema";
 import { Segmented } from "./segmented";
 
@@ -73,7 +73,7 @@ export function RecordDialog({
   const [toFundId, setToFundId] = useState(transfer?.toFundId ?? preset?.toFundId ?? "");
   const [text, setText] = useState(entry?.note ?? payment?.description ?? transfer?.note ?? preset?.note ?? "");
   const [paid, setPaid] = useState(payment?.paid ?? false);
-  const [done, setDone] = useState(entry ? contributionDone(entry) : true);
+  const [done, setDone] = useState(entry ? recordDone(entry) : transfer ? recordDone(transfer) : true);
   const [payFrom, setPayFrom] = useState<string[]>(() => {
     const fundIds = funds.map((fund) => fund.id);
     if (payment) return payingFunds(payment, fundIds);
@@ -142,7 +142,14 @@ export function RecordDialog({
       actions.update(
         "transfers",
         transfer.id,
-        { fromFundId: entryFundId, toFundId: receivingFundId, date, amount: value, note: text },
+        {
+          fromFundId: entryFundId,
+          toFundId: receivingFundId,
+          date,
+          amount: value,
+          note: text,
+          done: done && !isFuture,
+        },
         onClose,
       );
       return;
@@ -175,7 +182,14 @@ export function RecordDialog({
       } else if (kind === "transfer") {
         actions.create(
           "transfers",
-          { fromFundId: entryFundId, toFundId: receivingFundId, date: when, amount: value, note: text },
+          {
+            fromFundId: entryFundId,
+            toFundId: receivingFundId,
+            date: when,
+            amount: value,
+            note: text,
+            done: done && when <= today,
+          },
           next,
         );
       } else {
@@ -283,9 +297,11 @@ export function RecordDialog({
           </label>
         ) : null}
 
-        {kind !== "contribution" ? null : isFuture ? (
+        {kind !== "contribution" && kind !== "transfer" ? null : isFuture ? (
           <p className="rounded-lg border border-line px-3 py-2.5 text-xs text-muted">
-            Com data futura, o aporte fica como previsto. Quando o dinheiro entrar, marque como feito.
+            {kind === "transfer"
+              ? "Com data futura, a transferência fica como prevista. Quando fizer, marque como feita."
+              : "Com data futura, o aporte fica como previsto. Quando o dinheiro entrar, marque como feito."}
           </p>
         ) : (
           <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
@@ -296,10 +312,13 @@ export function RecordDialog({
               className="mt-0.5 size-5 shrink-0 accent-accent"
             />
             <span>
-              <span className="block text-[15px] font-medium">Já foi feito</span>
+              <span className="block text-[15px] font-medium">
+                {kind === "transfer" ? "Já foi feita" : "Já foi feito"}
+              </span>
               <span className="block text-xs text-muted">
-                Desmarque para um aporte que ainda não entrou: ele fica como previsto e não conta no que há em
-                caixa hoje.
+                {kind === "transfer"
+                  ? "Desmarque para uma transferência que ainda não aconteceu: ela fica como prevista e não mexe no saldo de hoje."
+                  : "Desmarque para um aporte que ainda não entrou: ele fica como previsto e não conta no que há em caixa hoje."}
               </span>
             </span>
           </label>
@@ -379,12 +398,6 @@ export function RecordDialog({
                 </Select>
               </Field>
             </div>
-            {isFuture ? (
-              <p className="text-xs text-muted">
-                Com data futura, a transferência é uma previsão: aparece no mês a mês e só mexe no saldo de hoje
-                quando a data chegar.
-              </p>
-            ) : null}
           </>
         ) : (
           <Field

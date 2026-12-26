@@ -145,6 +145,7 @@ export const demoData: DemoData = {
       date: "2026-12-12",
       amount: 1000,
       note: "Acerto do sinal do espaço",
+      done: true,
     },
   ],
   payments: [
