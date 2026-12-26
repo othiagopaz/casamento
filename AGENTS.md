@@ -114,7 +114,7 @@ Use `src/modules/caixa-padrinhos/` + `src/app/(app)/caixa-padrinhos/` como model
 
 ## Planejado
 
-- **Financeiro ligado aos fornecedores**: a aba Financeiro (`src/modules/financeiro/`) já tem caixinhas (`funds`), aportes e juros (`fundEntries`), transferências entre caixinhas (`transfers`) e saídas previstas (`payments`), com o caixa mês a mês calculado em `cashflow.ts`. O próximo passo é ligar cada saída a um orçamento com situação "fechado": acrescente em `payments` um `quoteId` (com `.default("")`), sem alterar `quotes`. Uma saída com `paid: true` já saiu do caixa; sem isso ela é previsão e, se a data passou, pesa no mês atual. O aporte segue a mesma ideia com `done`.
+- **Financeiro ligado aos fornecedores**: a aba Financeiro (`src/modules/financeiro/`) já tem caixinhas (`funds`), aportes e juros (`fundEntries`), transferências entre caixinhas (`transfers`) e saídas previstas (`payments`), com o caixa mês a mês calculado em `cashflow.ts`. O próximo passo é ligar cada saída a um orçamento com situação "fechado": acrescente em `payments` um `quoteId` (com `.default("")`), sem alterar `quotes`. Uma saída com `paid: true` já saiu do caixa; sem isso ela é previsão e, se a data passou, pesa no mês atual. O aporte e a transferência seguem a mesma ideia com `done`.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -1,6 +1,6 @@
 type FundRef = { id: string; monthlyRate: number };
 /** `done` only matters for contributions: one that is not done is still a plan. */
-type EntryRef = {
+export type EntryRef = {
   fundId: string;
   kind: "contribution" | "interest";
   date: string;
@@ -8,11 +8,14 @@ type EntryRef = {
   done: boolean;
 };
 export type PaymentRef = { fundId: string; fundIds: string[]; dueDate: string; amount: number; paid: boolean };
-export type TransferRef = { fromFundId: string; toFundId: string; date: string; amount: number };
+export type TransferRef = { fromFundId: string; toFundId: string; date: string; amount: number; done: boolean };
 
 export type Ledger = { funds: FundRef[]; entries: EntryRef[]; payments: PaymentRef[]; transfers: TransferRef[] };
 
-/** `plannedContributions` is the part of `contributions` not made yet; `transfers` is what came in minus what left. */
+/**
+ * `plannedContributions` is the part of `contributions` not made yet. `transfers` is what came in
+ * minus what left, and `plannedTransfers` the part of it that has not been made yet.
+ */
 export type Flow = {
   opening: number;
   contributions: number;
@@ -20,6 +23,7 @@ export type Flow = {
   interest: number;
   projectedInterest: number;
   transfers: number;
+  plannedTransfers: number;
   outflows: number;
   closing: number;
 };
@@ -57,11 +61,11 @@ export function shiftDateByMonths(isoDate: string, count: number): string {
 }
 
 /**
- * Whether a contribution has already entered the fund. Records from before this mark existed carry
- * none: they count as made when they were recorded for a day that had already come.
+ * Whether a contribution or a transfer has already happened. Records from before this mark existed
+ * carry none: they count as done when they were recorded for a day that had already come.
  */
-export function contributionDone(entry: { done: boolean | null; date: string; createdAt: string }): boolean {
-  return entry.done ?? entry.date <= entry.createdAt.slice(0, 10);
+export function recordDone(record: { done: boolean | null; date: string; createdAt: string }): boolean {
+  return record.done ?? record.date <= record.createdAt.slice(0, 10);
 }
 
 /** The month an entry weighs on: its own, or the current one for a contribution that is overdue and still not made. */
@@ -71,6 +75,12 @@ export function entryMonth(
 ): string {
   const month = monthOf(entry.date);
   return entry.kind === "interest" || entry.done || month >= currentMonth ? month : currentMonth;
+}
+
+/** The month a transfer weighs on: its own, or the current one while it is overdue and still not made. */
+export function transferMonth(transfer: { date: string; done: boolean }, currentMonth: string): string {
+  const month = monthOf(transfer.date);
+  return transfer.done || month >= currentMonth ? month : currentMonth;
 }
 
 /** The month a payment weighs on: its own, or the current one while it is overdue and still unpaid. */
@@ -104,6 +114,7 @@ type Movement = {
   interest: number;
   hasInterest: boolean;
   transfers: number;
+  plannedTransfers: number;
   outflows: number;
 };
 
@@ -113,6 +124,7 @@ const NO_MOVEMENT: Movement = {
   interest: 0,
   hasInterest: false,
   transfers: 0,
+  plannedTransfers: 0,
   outflows: 0,
 };
 
@@ -124,6 +136,7 @@ function sumFlows(flows: Flow[]): Flow {
     interest: 0,
     projectedInterest: 0,
     transfers: 0,
+    plannedTransfers: 0,
     outflows: 0,
     closing: 0,
   };
@@ -140,6 +153,7 @@ const flowFromCents = (flow: Flow): Flow => ({
   interest: fromCents(flow.interest),
   projectedInterest: fromCents(flow.projectedInterest),
   transfers: fromCents(flow.transfers),
+  plannedTransfers: fromCents(flow.plannedTransfers),
   outflows: fromCents(flow.outflows),
   closing: fromCents(flow.closing),
 });
@@ -149,7 +163,7 @@ const flowFromCents = (flow: Flow): Flow => ({
  * Interest of a month is what was recorded for it; from `currentMonth` on, a month with nothing
  * recorded is projected from the fund's monthly rate over its opening balance.
  * An unpaid payment that is past due still has to leave the cash, so it counts in the current month;
- * the same goes for a contribution that was planned for a past month and has not been made.
+ * the same goes for a contribution or a transfer planned for a past month and not made yet.
  * A transfer only moves money between funds: the total stays the same.
  */
 export function buildCashflow({
@@ -190,9 +204,16 @@ export function buildCashflow({
   }
   for (const transfer of transfers) {
     const cents = toCents(transfer.amount);
-    const month = monthOf(transfer.date);
-    if (fundIds.includes(transfer.fromFundId)) movementOf(transfer.fromFundId, month).transfers -= cents;
-    if (fundIds.includes(transfer.toFundId)) movementOf(transfer.toFundId, month).transfers += cents;
+    const month = transferMonth(transfer, currentMonth);
+    for (const [fundId, signed] of [
+      [transfer.fromFundId, -cents],
+      [transfer.toFundId, cents],
+    ] as const) {
+      if (!fundIds.includes(fundId)) continue;
+      const movement = movementOf(fundId, month);
+      movement.transfers += signed;
+      if (!transfer.done) movement.plannedTransfers += signed;
+    }
   }
   for (const payment of payments) {
     for (const [fundId, cents] of paymentShares(payment, fundIds)) {
@@ -224,6 +245,7 @@ export function buildCashflow({
         interest,
         projectedInterest,
         transfers: movement.transfers,
+        plannedTransfers: movement.plannedTransfers,
         outflows: movement.outflows,
         closing,
       };
@@ -239,8 +261,8 @@ export function buildCashflow({
 }
 
 /**
- * What each fund holds at the end of `date`: contributions already made, interest and transfers dated
- * up to it, minus the payments already paid.
+ * What each fund holds at the end of `date`: contributions and transfers already made and interest,
+ * all dated up to it, minus the payments already paid.
  */
 export function balancesOn(
   { funds, entries, payments, transfers }: Ledger,
@@ -258,7 +280,7 @@ export function balancesOn(
     else if (entry.done) fund.contributions += toCents(entry.amount);
   }
   for (const transfer of transfers) {
-    if (transfer.date > date) continue;
+    if (!transfer.done || transfer.date > date) continue;
     const from = cents.get(transfer.fromFundId);
     const to = cents.get(transfer.toFundId);
     if (from) from.transfers -= toCents(transfer.amount);

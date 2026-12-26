@@ -20,7 +20,7 @@ export const fundEntrySchema = z.object({
   note: z.string().trim().max(200).default(""),
   /**
    * Whether a contribution has already entered the fund; `false` is a planned one.
-   * `null` is a record from before this mark existed: `contributionDone` in cashflow.ts decides.
+   * `null` is a record from before this mark existed: `recordDone` in cashflow.ts decides.
    */
   done: z.boolean().nullable().default(null),
 });
@@ -34,6 +34,8 @@ export const transferSchema = z
     date: isoDate,
     amount,
     note: z.string().trim().max(200).default(""),
+    /** Whether the money has already moved; `false` is a planned transfer. `null` is read like in entries. */
+    done: z.boolean().nullable().default(null),
   })
   .refine((transfer) => transfer.fromFundId !== transfer.toFundId, "Escolha duas caixinhas diferentes");
 
